@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: meeragram-relay
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server/relay.mjs
+    envVars:
+      - key: PORT
+        value: 3777

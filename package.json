@@ -1,0 +1,18 @@
+{
+  "name": "meeragram",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ultra-low-bandwidth offline-first E2EE chat app",
+  "scripts": {
+    "start": "node server/relay.mjs",
+    "test": "node --test tests/microPacket.test.mjs",
+    "build:www": "node scripts/build-www.mjs",
+    "cap:sync": "npm run build:www && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@capacitor/core": "^8.6.3"
+  }
+}

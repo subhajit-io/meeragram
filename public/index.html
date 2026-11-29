@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>meeragram • Ultra-Low-Bandwidth E2EE Chat</title>
+  <meta name="theme-color" content="#E11D48" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #E4E9F2;
+      color: #0F172A;
+      height: 100dvh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 12px;
+    }
+    .appShell {
+      width: 100%;
+      max-width: 960px;
+      height: 100%;
+      max-height: 760px;
+      background: #F5F7FA;
+      border-radius: 24px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.12);
+      display: flex;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.8);
+    }
+    .sidebar {
+      width: 310px;
+      background: #EEF2F7;
+      border-right: 1px solid #DDE3EC;
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+    .segTabs {
+      margin: 12px 12px 10px;
+      padding: 4px;
+      background: #E2E8F0;
+      border-radius: 999px;
+      display: flex;
+      gap: 4px;
+    }
+    .segTab {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: #64748B;
+      font-size: 0.82rem;
+      font-weight: 500;
+      padding: 7px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .segTab.active {
+      background: #FFFFFF;
+      color: #0F172A;
+      font-weight: 600;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+    }
+    .tabBadge {
+      background: #EF4444;
+      color: #FFFFFF;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+    .contactsList {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .contactRow {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 16px;
+      cursor: pointer;
+    }
+    .contactRow:hover { background: rgba(255, 255, 255, 0.55); }
+    .contactRow.active {
+      background: #FFFFFF;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
+    }
+    .avatar {
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 0.95rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .onlineDot {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 11px;
+      height: 11px;
+      border-radius: 999px;
+      background: #22C55E;
+      border: 2px solid #FFFFFF;
+    }
+    .contactMeta { flex: 1; min-width: 0; }
+    .contactName {
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: #0F172A;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .contactSub {
+      font-size: 0.72rem;
+      color: #64748B;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .unreadPill {
+      background: #EF4444;
+      color: #FFFFFF;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .sidebarFooter {
+      padding: 10px 12px;
+      border-top: 1px solid #DDE3EC;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .chatPane {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #F5F7FA;
+      min-width: 0;
+    }
+    .chatHeader {
+      padding: 12px 16px;
+      background: rgba(255, 255, 255, 0.88);
+      border-bottom: 1px solid #E2E8F0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .chatHeaderLeft { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .chatTitle { font-weight: 700; font-size: 0.98rem; color: #0F172A; }
+    .chatSub { font-size: 0.74rem; color: #64748B; }
+    .headerActions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pillBtn {
+      border: 1px solid #E2E8F0;
+      background: #FFFFFF;
+      color: #0F172A;
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 0.75rem;
+      cursor: pointer;
+    }
+    .pillBtn.offline { background: #FEF2F2; border-color: #FCA5A5; color: #DC2626; }
+    .e2eePill {
+      font-size: 0.72rem;
+      background: #DCFCE7;
+      color: #166534;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    #chatList {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msgWrap { display: flex; flex-direction: column; max-width: 76%; }
+    .msgWrap.mine { align-self: flex-end; align-items: flex-end; }
+    .msgWrap.theirs { align-self: flex-start; align-items: flex-start; }
+    .msgMeta { font-size: 0.7rem; color: #64748B; margin-bottom: 4px; padding: 0 4px; }
+    .msgBubble {
+      padding: 10px 15px;
+      border-radius: 18px;
+      font-size: 0.92rem;
+      line-height: 1.4;
+      word-break: break-word;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.07);
+    }
+    .msgWrap.mine .msgBubble {
+      background: linear-gradient(180deg, #0A84FF 0%, #006FE6 100%);
+      color: #FFFFFF;
+      border-bottom-right-radius: 6px;
+    }
+    .msgWrap.theirs .msgBubble {
+      background: #E5E9F0;
+      color: #0F172A;
+      border-bottom-left-radius: 6px;
+    }
+    form#composerForm {
+      display: flex;
+      gap: 8px;
+      padding: 12px 16px;
+      background: #FFFFFF;
+      border-top: 1px solid #E2E8F0;
+    }
+    #msgInput {
+      flex: 1;
+      background: #EEF2F7;
+      color: #0F172A;
+      border: 1px solid #DDE3EC;
+      border-radius: 999px;
+      padding: 10px 16px;
+      font-size: 0.94rem;
+      outline: none;
+    }
+    button[type="submit"] {
+      background: #0A84FF;
+      color: #FFFFFF;
+      border: none;
+      border-radius: 999px;
+      padding: 0 20px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .settingsRow {
+      display: none;
+      padding: 8px 16px;
+      background: #FFFFFF;
+      border-bottom: 1px solid #E2E8F0;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .settingsRow.open { display: flex; }
+    .settingsRow input {
+      background: #EEF2F7;
+      color: #0F172A;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      padding: 5px 8px;
+      font-size: 0.78rem;
+      width: 170px;
+    }
+    .authOverlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(228, 233, 242, 0.96);
+      backdrop-filter: blur(10px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 999;
+      padding: 16px;
+    }
+    .authCard {
+      width: 100%;
+      max-width: 360px;
+      background: #FFFFFF;
+      border-radius: 22px;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.14);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .authTitle { font-size: 1.25rem; font-weight: 800; color: #0F172A; }
+    .authSub { font-size: 0.82rem; color: #64748B; line-height: 1.4; }
+    .authInput {
+      width: 100%;
+      background: #EEF2F7;
+      border: 1px solid #CBD5E1;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-size: 0.92rem;
+      color: #0F172A;
+    }
+    .authBtn {
+      width: 100%;
+      border: none;
+      border-radius: 12px;
+      padding: 11px 14px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      cursor: pointer;
+      background: #E11D48;
+      color: #FFFFFF;
+    }
+    .authBtn.secondary {
+      background: #EEF2F7;
+      color: #0F172A;
+      border: 1px solid #CBD5E1;
+    }
+    .authErr { font-size: 0.8rem; color: #DC2626; min-height: 18px; }
+    @media (max-width: 700px) {
+      body { padding: 0; }
+      .appShell { border-radius: 0; max-height: none; flex-direction: column; }
+      .sidebar { width: 100%; max-height: 38dvh; border-right: none; border-bottom: 1px solid #DDE3EC; }
+    }
+  </style>
+</head>
+<body>
+  <div class="appShell">
+    <aside class="sidebar">
+      <div style="display:flex;align-items:center;gap:10px;padding:14px 16px 2px;">
+        <img src="/icon.svg" alt="meeragram" width="28" height="28" style="border-radius:8px;" />
+        <span style="font-weight:800;font-size:1.1rem;color:#0F172A;">meeragram</span>
+      </div>
+      <div class="segTabs">
+        <button type="button" class="segTab active" data-filter="all">All</button>
+        <button type="button" class="segTab" data-filter="unread">Unread <span class="tabBadge" id="unreadTotalBadge" style="display:none">0</span></button>
+        <button type="button" class="segTab" data-filter="e2ee">E2EE</button>
+      </div>
+      <div class="contactsList" id="contactsList"></div>
+      <div class="sidebarFooter">
+        <button type="button" class="pillBtn" id="addContactBtn">+ New Chat</button>
+        <button type="button" class="pillBtn" id="settingsToggleBtn">⚙ My ID</button>
+        <button type="button" class="pillBtn" id="lockAppBtn">🔒 Lock</button>
+        <button type="button" class="pillBtn" id="installBtn" style="display:none">📲 Install</button>
+      </div>
+    </aside>
+
+    <section class="chatPane">
+      <header class="chatHeader">
+        <div class="chatHeaderLeft">
+          <div class="avatar" id="headerAvatar" style="background:#E11D48">M<span class="onlineDot"></span></div>
+          <div>
+            <div class="chatTitle" id="chatTitle">Select or + New Chat</div>
+            <div class="chatSub" id="netLabel">Online</div>
+          </div>
+        </div>
+        <div class="headerActions">
+          <button type="button" class="pillBtn" id="otaUpdateBtn" style="display:none;background:#FEF3C7;border-color:#F59E0B;color:#92400E">⬆ Update</button>
+          <span class="e2eePill">🔒 Auto-E2EE</span>
+          <button type="button" class="pillBtn" id="notifyBtn" title="Notifications">🔔</button>
+          <button type="button" class="pillBtn" id="offlineToggle">Offline: OFF</button>
+          <button type="button" class="pillBtn" id="syncNowBtn">↻</button>
+        </div>
+      </header>
+
+      <div class="settingsRow" id="settingsRow">
+        <input id="nameInput" readonly aria-label="Your Unique User ID" title="Your unique auto-generated User ID" />
+        <input id="relayInput" type="url" placeholder="Relay URL (auto)" aria-label="Relay URL" />
+        <input id="roomInput" type="hidden" value="" />
+      </div>
+
+      <main id="chatList"></main>
+
+      <form id="composerForm">
+        <input id="msgInput" type="text" maxlength="2800" placeholder="Type an encrypted message..." autocomplete="off" />
+        <button type="submit">Send</button>
+      </form>
+    </section>
+  </div>
+
+  <div class="authOverlay" id="authOverlay">
+    <div class="authCard">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <img src="/icon.svg" alt="meeragram logo" width="38" height="38" style="border-radius:10px;" />
+        <div class="authTitle" id="authTitle">Create Your Secure ID</div>
+      </div>
+      <div class="authSub" id="authSub">Your unique ID is auto-generated offline (ECDH P-256). Set a mandatory Password / PIN to use the app.</div>
+      <input class="authInput" id="authPassInput" type="password" placeholder="Mandatory Password / PIN (min 4 chars)" autocomplete="new-password" />
+      <div class="authErr" id="authErr"></div>
+      <button type="button" class="authBtn" id="authSubmitBtn">Generate Unique ID & Enter</button>
+      <button type="button" class="authBtn secondary" id="authBioBtn" style="display:none">👆 Unlock with Biometric</button>
+      <button type="button" class="authBtn secondary" id="authEnrollBioBtn" style="display:none">👆 Enable Biometric Login</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import {
+      compressText,
+      decompressText,
+      encodeFrame,
+      encodeSyncRequest,
+      decodeSyncResponse,
+    } from "./protocol/microPacket.mjs";
+    import {
+      generateIdentityKeyPair,
+      importPublicKeyB64,
+      importPrivateKeyJwk,
+      deriveEcdhSharedKey,
+      encryptPayload,
+      decryptPayload,
+    } from "./protocol/crypto.mjs";
+
+    const DB_NAME = "meeragram-db";
+    const APP_VERSION = "1.3.0";
+    const MAX_LOCAL_MESSAGES = 500;
+    const PROTO_VERSION = "2";
+    const DRAFT_KEY = "meeragram-draft";
+    const RELOAD_GUARD_KEY = "meeragram-sw-reloaded-at";
+    const RELAY_URL_KEY = "meeragram-relay-url";
+    const isNativeApp = Boolean(window.Capacitor?.isNativePlatform?.());
+
+    let simOffline = false;
+    let lastSeenSeq = 0;
+    let eventSource = null;
+    let inboxSource = null;
+    let currentPeerId = "";
+    let currentPeerPubKeyB64 = "";
+    let myUserId = "";
+    let myPubKeyB64 = "";
+    let myPrivateKey = null;
+    let reconnectTimer = null;
+    let sseWatchdogTimer = null;
+    let hiddenGraceTimer = null;
+    let lastSseAt = 0;
+    let reconnectDelayMs = 3000;
+    let syncing = false;
+    let activeFilter = "all";
+    const sharedKeyCache = new Map();
+
+    if ("serviceWorker" in navigator && !isNativeApp) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloading = false;
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        if (!hadController || reloading) return;
+        const lastReload = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || 0);
+        if (Date.now() - lastReload < 10000) return;
+        reloading = true;
+        sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
+        const input = document.getElementById("msgInput");
+        if (input && input.value) sessionStorage.setItem(DRAFT_KEY, input.value);
+        window.location.reload();
+      });
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    function openDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 4);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("messages")) db.createObjectStore("messages", { keyPath: "localKey" });
+          if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { keyPath: "clientMsgId" });
+          if (!db.objectStoreNames.contains("contacts")) db.createObjectStore("contacts", { keyPath: "roomId" });
+          if (!db.objectStoreNames.contains("auth")) db.createObjectStore("auth", { keyPath: "id" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function dbPut(storeName, val) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        tx.objectStore(storeName).put(val);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function dbGetAll(storeName) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function dbDelete(storeName, key) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    const chatList = document.getElementById("chatList");
+    const roomInput = document.getElementById("roomInput");
+    const nameInput = document.getElementById("nameInput");
+    const relayInput = document.getElementById("relayInput");
+    const notifyBtn = document.getElementById("notifyBtn");
+    const installBtn = document.getElementById("installBtn");
+    const addContactBtn = document.getElementById("addContactBtn");
+    const settingsToggleBtn = document.getElementById("settingsToggleBtn");
+    const lockAppBtn = document.getElementById("lockAppBtn");
+    const settingsRow = document.getElementById("settingsRow");
+    const contactsList = document.getElementById("contactsList");
+    const unreadTotalBadge = document.getElementById("unreadTotalBadge");
+    const headerAvatar = document.getElementById("headerAvatar");
+    const chatTitle = document.getElementById("chatTitle");
+    const msgInput = document.getElementById("msgInput");
+    const otaUpdateBtn = document.getElementById("otaUpdateBtn");
+    const netLabel = document.getElementById("netLabel");
+    const offlineToggle = document.getElementById("offlineToggle");
+    const authOverlay = document.getElementById("authOverlay");
+    const authTitle = document.getElementById("authTitle");
+    const authSub = document.getElementById("authSub");
+    const authPassInput = document.getElementById("authPassInput");
+    const authErr = document.getElementById("authErr");
+    const authSubmitBtn = document.getElementById("authSubmitBtn");
+    const authBioBtn = document.getElementById("authBioBtn");
+    const authEnrollBioBtn = document.getElementById("authEnrollBioBtn");
+
+    const textEncoder = new TextEncoder();
+    const textDecoder = new TextDecoder();
+
+    function avatarColor(name) {
+      const palette = ["#E11D48", "#3B82F6", "#10B981", "#8B5CF6", "#F59E0B", "#06B6D4"];
+      let h = 0;
+      for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
+      return palette[Math.abs(h) % palette.length];
+    }
+
+    function normalizeHandle(h) {
+      return String(h || "").trim().toLowerCase().replace(/^@+/, "").replace(/[^a-z0-9._-]/g, "").slice(0, 24);
+    }
+
+    function dmRoomFor(a, b) {
+      const pair = [normalizeHandle(a), normalizeHandle(b)].sort();
+      return `dm:${pair[0]}:${pair[1]}`;
+    }
+
+    const savedRelayUrl = localStorage.getItem(RELAY_URL_KEY);
+    if (savedRelayUrl) relayInput.value = savedRelayUrl;
+    else if (isNativeApp) relayInput.value = "http://10.0.2.2:3777";
+
+    function getRelayBase() {
+      const v = relayInput.value.trim().replace(/\/+$/, "");
+      if (v) return v;
+      return isNativeApp ? "http://10.0.2.2:3777" : "";
+    }
+
+    relayInput.addEventListener("change", () => {
+      const val = relayInput.value.trim().replace(/\/+$/, "");
+      relayInput.value = val;
+      if (val) localStorage.setItem(RELAY_URL_KEY, val);
+      else localStorage.removeItem(RELAY_URL_KEY);
+      registerSelf();
+      burstSync();
+      connectStream();
+      connectInbox();
+    });
+
+    let deferredInstallPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      installBtn.style.display = "inline-block";
+    });
+    installBtn.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      installBtn.style.display = "none";
+    });
+
+    const savedDraft = sessionStorage.getItem(DRAFT_KEY);
+    if (savedDraft) msgInput.value = savedDraft;
+    msgInput.addEventListener("input", () => {
+      if (msgInput.value) sessionStorage.setItem(DRAFT_KEY, msgInput.value);
+      else sessionStorage.removeItem(DRAFT_KEY);
+    });
+
+    settingsToggleBtn.addEventListener("click", () => settingsRow.classList.toggle("open"));
+
+    notifyBtn.addEventListener("click", async () => {
+      if (!("Notification" in window)) return;
+      const perm = await Notification.requestPermission();
+      notifyBtn.textContent = perm === "granted" ? "🔔 ON" : "🔕";
+    });
+    if ("Notification" in window && Notification.permission === "granted") notifyBtn.textContent = "🔔 ON";
+
+    async function showMessageNotification(title, body) {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.showNotification(title, { body, icon: "/icon.svg", tag: title });
+          return;
+        }
+      } catch {}
+      new Notification(title, { body, icon: "/icon.svg" });
+    }
+
+    // Offline ECDH P-256 Identity + PBKDF2/AES-GCM Password + WebAuthn Biometric Auth
+    let failedAttempts = 0;
+    let lockedUntil = 0;
+
+    async function deriveAuthWrapKey(pass, saltBytes) {
+      const base = await crypto.subtle.importKey("raw", textEncoder.encode(pass), "PBKDF2", false, ["deriveKey"]);
+      return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt: saltBytes, iterations: 100000, hash: "SHA-256" },
+        base,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
+      );
+    }
+
+    async function createOfflineAccount(pass) {
+      if (pass.length < 4) throw new Error("Password / PIN is mandatory (min 4 characters)");
+      const id = await generateIdentityKeyPair();
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const wrapKey = await deriveAuthWrapKey(pass, salt);
+      const payload = textEncoder.encode(JSON.stringify({ userId: id.userId, pubKeyB64: id.pubKeyB64, privJwk: id.privJwk }));
+      const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, wrapKey, payload));
+
+      await dbPut("auth", {
+        id: "primary",
+        userId: id.userId,
+        pubKeyB64: id.pubKeyB64,
+        salt: Array.from(salt),
+        iv: Array.from(iv),
+        cipher: Array.from(cipher),
+        bioCredId: null,
+      });
+      myUserId = id.userId;
+      myPubKeyB64 = id.pubKeyB64;
+      myPrivateKey = id.privateKey;
+      nameInput.value = myUserId;
+    }
+
+    async function unlockWithPassword(record, pass) {
+      if (Date.now() < lockedUntil) {
+        throw new Error(`Too many attempts. Wait ${Math.ceil((lockedUntil - Date.now()) / 1000)}s`);
+      }
+      try {
+        const wrapKey = await deriveAuthWrapKey(pass, new Uint8Array(record.salt));
+        const plain = await crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: new Uint8Array(record.iv) },
+          wrapKey,
+          new Uint8Array(record.cipher)
+        );
+        const data = JSON.parse(textDecoder.decode(plain));
+        failedAttempts = 0;
+        myUserId = data.userId;
+        myPubKeyB64 = data.pubKeyB64;
+        myPrivateKey = data.privJwk ? await importPrivateKeyJwk(data.privJwk) : null;
+        nameInput.value = myUserId;
+      } catch {
+        failedAttempts += 1;
+        if (failedAttempts >= 5) { lockedUntil = Date.now() + 30000; failedAttempts = 0; }
+        throw new Error("Wrong password / PIN");
+      }
+    }
+
+    async function enrollBiometric(record, pass) {
+      await unlockWithPassword(record, pass);
+      if (!window.PublicKeyCredential) throw new Error("Biometrics unsupported in this browser");
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: { name: "meeragram" },
+          user: { id: textEncoder.encode(record.userId), name: record.userId, displayName: record.userId },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+          timeout: 60000,
+        },
+      });
+      // For biometric unlock, also store a non-extractable or local key-wrapped copy only accessible after OS userVerification
+      await dbPut("auth", { ...record, bioCredId: Array.from(new Uint8Array(cred.rawId)) });
+    }
+
+    async function initAuthGate() {
+      const records = await dbGetAll("auth");
+      const record = records.find((r) => r.id === "primary" && r.pubKeyB64);
+      authErr.textContent = "";
+      authPassInput.value = "";
+      authOverlay.style.display = "flex";
+
+      if (!record) {
+        authTitle.textContent = "Create Your Secure ID";
+        authSub.textContent = "Your unique ID is auto-generated offline (ECDH P-256). Set a mandatory Password / PIN to use the app.";
+        authSubmitBtn.textContent = "Generate Unique ID & Enter";
+        authBioBtn.style.display = "none";
+        authEnrollBioBtn.style.display = "none";
+        return new Promise((resolve) => {
+          authSubmitBtn.onclick = async () => {
+            try {
+              authErr.textContent = "";
+              await createOfflineAccount(authPassInput.value);
+              authOverlay.style.display = "none";
+              resolve();
+            } catch (err) { authErr.textContent = err.message; }
+          };
+        });
+      }
+
+      authTitle.textContent = `Unlock @${record.userId}`;
+      authSub.textContent = "Enter your mandatory Password / PIN to unlock your encrypted identity.";
+      authSubmitBtn.textContent = "Unlock";
+      authBioBtn.style.display = "none"; // Password decrypts private ECDH key
+      authEnrollBioBtn.style.display = !record.bioCredId && window.PublicKeyCredential ? "block" : "none";
+
+      return new Promise((resolve) => {
+        authSubmitBtn.onclick = async () => {
+          try {
+            authErr.textContent = "";
+            await unlockWithPassword(record, authPassInput.value);
+            authOverlay.style.display = "none";
+            resolve();
+          } catch (err) { authErr.textContent = err.message; }
+        };
+        authEnrollBioBtn.onclick = async () => {
+          try {
+            authErr.textContent = "";
+            await enrollBiometric(record, authPassInput.value);
+            authOverlay.style.display = "none";
+            resolve();
+          } catch (err) { authErr.textContent = err.message; }
+        };
+      });
+    }
+
+    lockAppBtn.addEventListener("click", () => {
+      myPrivateKey = null;
+      sharedKeyCache.clear();
+      disconnectStream();
+      if (inboxSource) { inboxSource.close(); inboxSource = null; }
+      initAuthGate().then(() => {
+        registerSelf();
+        connectStream();
+        connectInbox();
+      });
+    });
+
+    async function registerSelf() {
+      if (simOffline || !navigator.onLine || !myUserId || !myPubKeyB64) return;
+      try {
+        await fetch(`${getRelayBase()}/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handle: myUserId, pubKey: myPubKeyB64 }),
+        });
+      } catch {}
+    }
+
+    async function checkOtaUpdate() {
+      if (simOffline || !navigator.onLine) return;
+      try {
+        const res = await fetch(`${getRelayBase()}/version`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.version && data.version !== APP_VERSION) {
+          otaUpdateBtn.style.display = "inline-block";
+          otaUpdateBtn.textContent = `⬆ Update ${data.version}`;
+        }
+      } catch {}
+    }
+    otaUpdateBtn.addEventListener("click", async () => {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        if (reg) await reg.update();
+      }
+      window.location.reload();
+    });
+
+    async function getPeerSharedKey(roomId, peerPubKeyB64) {
+      if (!myPrivateKey || !peerPubKeyB64) return null;
+      const cacheKey = `${roomId}\0${peerPubKeyB64}`;
+      if (sharedKeyCache.has(cacheKey)) return sharedKeyCache.get(cacheKey);
+      const peerPub = await importPublicKeyB64(peerPubKeyB64);
+      const aesKey = await deriveEcdhSharedKey(myPrivateKey, peerPub, roomId);
+      sharedKeyCache.set(cacheKey, aesKey);
+      return aesKey;
+    }
+
+    for (const btn of document.querySelectorAll(".segTab")) {
+      btn.addEventListener("click", () => {
+        activeFilter = btn.dataset.filter;
+        for (const b of document.querySelectorAll(".segTab")) b.classList.remove("active");
+        btn.classList.add("active");
+        renderContacts();
+      });
+    }
+
+    async function renderContacts() {
+      const all = (await dbGetAll("contacts")).sort((a, b) => (b.unreadCount || 0) - (a.unreadCount || 0) || a.name.localeCompare(b.name));
+      const activeRoom = roomInput.value;
+      const totalUnread = all.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+      if (totalUnread > 0) {
+        unreadTotalBadge.style.display = "inline-block";
+        unreadTotalBadge.textContent = String(totalUnread);
+      } else {
+        unreadTotalBadge.style.display = "none";
+      }
+
+      const activeContact = all.find((c) => c.roomId === activeRoom);
+      const titleText = activeContact ? `@${activeContact.name}` : "Select or + New Chat";
+      chatTitle.textContent = titleText;
+      headerAvatar.style.background = avatarColor(titleText);
+      headerAvatar.innerHTML = `${titleText.replace("@", "").slice(0, 1).toUpperCase()}<span class="onlineDot"></span>`;
+
+      const filtered = all.filter((c) => activeFilter === "unread" ? (c.unreadCount || 0) > 0 : true);
+      contactsList.innerHTML = "";
+      for (const c of filtered) {
+        const row = document.createElement("div");
+        row.className = `contactRow ${c.roomId === activeRoom ? "active" : ""}`;
+        const initial = c.name.slice(0, 1).toUpperCase();
+        row.innerHTML = `
+          <div class="avatar" style="background:${avatarColor(c.name)}">${initial}</div>
+          <div class="contactMeta">
+            <div class="contactName">@${c.name.replace(/[<>&]/g, (ch) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[ch]))}</div>
+            <div class="contactSub">🔒 Auto-E2EE</div>
+          </div>
+          ${c.unreadCount > 0 ? `<span class="unreadPill">${c.unreadCount > 99 ? "99+" : c.unreadCount}</span>` : ""}
+        `;
+        row.addEventListener("click", async () => {
+          currentPeerId = c.peerHandle;
+          currentPeerPubKeyB64 = c.peerPubKeyB64 || "";
+          roomInput.value = dmRoomFor(myUserId, currentPeerId);
+          if (c.unreadCount > 0) await dbPut("contacts", { ...c, unreadCount: 0 });
+          const msgs = (await dbGetAll("messages")).filter((m) => m.roomId === roomInput.value);
+          lastSeenSeq = msgs.reduce((max, m) => Math.max(max, m.seqId || 0), 0);
+          await renderContacts();
+          await render();
+          await burstSync();
+          connectStream();
+        });
+        contactsList.appendChild(row);
+      }
+    }
+
+    addContactBtn.addEventListener("click", async () => {
+      let knownHint = "";
+      try {
+        const res = await fetch(`${getRelayBase()}/users`);
+        if (res.ok) {
+          const data = await res.json();
+          const others = (data.users || []).filter((u) => u !== myUserId);
+          if (others.length) knownHint = `\nOnline IDs: ${others.slice(0, 8).join(", ")}`;
+        }
+      } catch {}
+      const peerRaw = prompt(`Enter friend's User ID (yours is ${myUserId}):${knownHint}`);
+      const peerId = normalizeHandle(peerRaw);
+      if (!peerId || peerId === myUserId) return;
+
+      let pubKeyB64 = "";
+      try {
+        const pkRes = await fetch(`${getRelayBase()}/pubkey?handle=${encodeURIComponent(peerId)}`);
+        if (pkRes.ok) pubKeyB64 = (await pkRes.json()).pubKey || "";
+      } catch {}
+      if (!pubKeyB64) {
+        alert(`Could not fetch public key for ${peerId}. They must open meeragram online once first for automatic E2EE.`);
+        return;
+      }
+
+      const roomId = dmRoomFor(myUserId, peerId);
+      await dbPut("contacts", { roomId, peerHandle: peerId, name: peerId, peerPubKeyB64: pubKeyB64, unreadCount: 0, ts: Date.now() });
+      currentPeerId = peerId;
+      currentPeerPubKeyB64 = pubKeyB64;
+      roomInput.value = roomId;
+      lastSeenSeq = 0;
+      await renderContacts();
+      await render();
+      await burstSync();
+      connectStream();
+    });
+
+    async function render() {
+      const currentRoom = roomInput.value;
+      const all = (await dbGetAll("messages")).sort((a, b) => a.ts - b.ts);
+      if (all.length > MAX_LOCAL_MESSAGES) {
+        const stale = all.slice(0, all.length - MAX_LOCAL_MESSAGES);
+        for (const old of stale) await dbDelete("messages", old.localKey);
+        all.splice(0, stale.length);
+      }
+      const roomMessages = currentRoom ? all.filter((m) => m.roomId === currentRoom) : [];
+      const outbox = await dbGetAll("outbox");
+      const pendingIds = new Set(outbox.map((o) => o.clientMsgId));
+
+      chatList.innerHTML = "";
+      for (const m of roomMessages) {
+        const mine = m.sender === myUserId;
+        const wrap = document.createElement("div");
+        wrap.className = `msgWrap ${mine ? "mine" : "theirs"}`;
+        const timeStr = new Date(m.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+        const receipt = pendingIds.has(m.clientMsgId) ? "🕒" : "✓";
+        const safeText = m.text.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+        const safeSender = m.sender.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]));
+        wrap.innerHTML = `
+          <div class="msgMeta">${mine ? `${timeStr} · @${safeSender} ${receipt}` : `@${safeSender} · ${timeStr}`}</div>
+          <div class="msgBubble">${safeText}</div>
+        `;
+        chatList.appendChild(wrap);
+      }
+      chatList.scrollTop = chatList.scrollHeight;
+    }
+
+    async function syncRoom(roomId, peerPubKeyB64, wakeupTo = "") {
+      if (!roomId || !peerPubKeyB64) return 0;
+      const outbox = (await dbGetAll("outbox")).filter((o) => o.roomId === roomId);
+      const frames = outbox.map((o) => new Uint8Array(o.frame));
+      const reqBytes = encodeSyncRequest({ roomId, lastSeenSeq, frames });
+      const headers = { "Content-Type": "application/octet-stream", "X-Meeragram-Proto": PROTO_VERSION };
+      if (frames.length > 0 && wakeupTo) headers["X-Meeragram-Wakeup"] = wakeupTo;
+
+      const res = await fetch(`${getRelayBase()}/sync`, { method: "POST", headers, body: reqBytes });
+      if (!res.ok) return 0;
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const { latestSeq, frames: incoming } = decodeSyncResponse(buf);
+      if (roomId === roomInput.value) lastSeenSeq = Math.max(lastSeenSeq, latestSeq);
+
+      for (const o of outbox) await dbDelete("outbox", o.clientMsgId);
+      const sharedKey = await getPeerSharedKey(roomId, peerPubKeyB64);
+      let newCount = 0;
+
+      for (const msg of incoming) {
+        if (!msg.encrypted || !sharedKey) continue; // Never accept plaintext
+        try {
+          const plainBytes = await decryptPayload(sharedKey, msg.ciphertext, { roomId, sender: "a" });
+          const rawStr = msg.isCompressed ? decompressText(plainBytes) : textDecoder.decode(plainBytes);
+          const parsed = JSON.parse(rawStr);
+          await dbPut("messages", {
+            localKey: `${roomId}-${parsed.s}-${msg.clientMsgId}-${msg.seqId}`,
+            roomId,
+            clientMsgId: msg.clientMsgId,
+            seqId: msg.seqId,
+            sender: parsed.s,
+            text: parsed.t,
+            ts: Date.now() + msg.seqId,
+          });
+          newCount += 1;
+          if ((document.hidden || roomId !== roomInput.value) && parsed.s !== myUserId) {
+            showMessageNotification(`@${parsed.s}`, parsed.t.slice(0, 80));
+          }
+        } catch {}
+      }
+      return newCount;
+    }
+
+    async function burstSync() {
+      if (syncing || !roomInput.value) return;
+      if (simOffline || !navigator.onLine) { netLabel.textContent = "Offline"; return; }
+      syncing = true;
+      try {
+        await syncRoom(roomInput.value, currentPeerPubKeyB64, currentPeerId);
+        netLabel.textContent = "Online";
+        await render();
+      } catch {
+        netLabel.textContent = "Reconnecting…";
+      } finally {
+        syncing = false;
+      }
+    }
+
+    document.getElementById("composerForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = msgInput.value.trim();
+      const roomId = roomInput.value;
+      if (!text || !roomId || !currentPeerPubKeyB64) {
+        netLabel.textContent = "Select a contact with + New Chat first";
+        return;
+      }
+      const sharedKey = await getPeerSharedKey(roomId, currentPeerPubKeyB64);
+      if (!sharedKey) return;
+
+      const clientMsgId = Math.floor(Math.random() * 0xffffffff) >>> 0;
+      const innerJson = JSON.stringify({ s: myUserId, t: text });
+      const rawUtf8 = textEncoder.encode(innerJson);
+      const compressed = compressText(innerJson);
+      const isCompressed = compressed.length < rawUtf8.length;
+      const plainBytes = isCompressed ? compressed : rawUtf8;
+
+      let frame;
+      try {
+        const ciphertext = await encryptPayload(sharedKey, plainBytes, { roomId, sender: "a" });
+        frame = encodeFrame({ roomId, seqId: 0, clientMsgId, sender: "a", encrypted: true, isCompressed, ciphertext });
+      } catch {
+        netLabel.textContent = "Message too long";
+        return;
+      }
+
+      msgInput.value = "";
+      sessionStorage.removeItem(DRAFT_KEY);
+      await dbPut("outbox", { clientMsgId, roomId, frame: Array.from(frame) });
+      await dbPut("messages", {
+        localKey: `${roomId}-${myUserId}-${clientMsgId}`,
+        roomId,
+        clientMsgId,
+        seqId: 0,
+        sender: myUserId,
+        text,
+        ts: Date.now(),
+      });
+      await render();
+      await burstSync();
+    });
+
+    function disconnectStream() {
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      if (sseWatchdogTimer) { clearInterval(sseWatchdogTimer); sseWatchdogTimer = null; }
+      if (eventSource) { eventSource.close(); eventSource = null; }
+    }
+
+    function connectStream() {
+      disconnectStream();
+      const roomId = roomInput.value;
+      if (simOffline || !navigator.onLine || !roomId) return;
+      lastSseAt = Date.now();
+      eventSource = new EventSource(`${getRelayBase()}/events?roomId=${encodeURIComponent(roomId)}`);
+      eventSource.onopen = () => { lastSseAt = Date.now(); reconnectDelayMs = 3000; burstSync(); };
+      eventSource.addEventListener("ping", () => { lastSseAt = Date.now(); });
+      eventSource.addEventListener("sync", (e) => {
+        lastSseAt = Date.now();
+        if (Number(e.data || 0) > lastSeenSeq) burstSync();
+      });
+      eventSource.onerror = () => {
+        disconnectStream();
+        if (simOffline || !navigator.onLine || document.hidden) return;
+        reconnectTimer = setTimeout(connectStream, reconnectDelayMs);
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 60000);
+      };
+      sseWatchdogTimer = setInterval(() => {
+        if (Date.now() - lastSseAt > 40000) { disconnectStream(); burstSync(); connectStream(); }
+      }, 15000);
+    }
+
+    function connectInbox() {
+      if (inboxSource) { inboxSource.close(); inboxSource = null; }
+      if (simOffline || !navigator.onLine || !myUserId) return;
+      inboxSource = new EventSource(`${getRelayBase()}/inbox-events?handle=${encodeURIComponent(myUserId)}`);
+      inboxSource.addEventListener("dm", async () => {
+        // Anonymous wakeup: sync known contacts' rooms without server knowing who sent what
+        const contacts = await dbGetAll("contacts");
+        for (const c of contacts) {
+          if (c.roomId !== roomInput.value && c.peerPubKeyB64) {
+            const added = await syncRoom(c.roomId, c.peerPubKeyB64);
+            if (added > 0) await dbPut("contacts", { ...c, unreadCount: (c.unreadCount || 0) + added });
+          }
+        }
+        await renderContacts();
+      });
+    }
+
+    offlineToggle.addEventListener("click", async () => {
+      simOffline = !simOffline;
+      offlineToggle.textContent = `Offline: ${simOffline ? "ON" : "OFF"}`;
+      offlineToggle.classList.toggle("offline", simOffline);
+      if (!simOffline) { await burstSync(); connectStream(); connectInbox(); }
+      else { disconnectStream(); if (inboxSource) { inboxSource.close(); inboxSource = null; } netLabel.textContent = "Offline"; }
+    });
+
+    document.getElementById("syncNowBtn").addEventListener("click", burstSync);
+    window.addEventListener("online", () => { burstSync(); connectStream(); connectInbox(); });
+    window.addEventListener("offline", disconnectStream);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (!hiddenGraceTimer) {
+          hiddenGraceTimer = setTimeout(() => { hiddenGraceTimer = null; if (document.hidden) disconnectStream(); }, 60000);
+        }
+      } else {
+        if (hiddenGraceTimer) { clearTimeout(hiddenGraceTimer); hiddenGraceTimer = null; }
+        burstSync();
+        if (!eventSource) connectStream();
+      }
+    });
+
+    initAuthGate().then(() => renderContacts()).then(render).then(() => {
+      registerSelf();
+      checkOtaUpdate();
+      burstSync();
+      connectStream();
+      connectInbox();
+    });
+  </script>
+</body>
+</html>

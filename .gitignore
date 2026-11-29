@@ -1,0 +1,27 @@
+# Node / Runtime / Databases
+node_modules/
+www/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.*
+
+# Legacy Capacitor build artifacts
+android/
+capacitor.config.json
+scripts/
+
+# Android Native build outputs & secrets
+*.apk
+*.aab
+*.jks
+*.keystore
+android-native/.gradle/
+android-native/build/
+android-native/app/build/
+android-native/local.properties
+*.iml
+.idea/
+.DS_Store
+Thumbs.db

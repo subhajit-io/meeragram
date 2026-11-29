@@ -1,0 +1,228 @@
+package com.meeragram.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 3) {
+
+    data class Contact(
+        val roomId: String,
+        val name: String,
+        val peerHandle: String,
+        val peerPubKey: String,
+        val unreadCount: Int = 0
+    )
+
+    data class ChatMessage(
+        val localKey: String,
+        val roomId: String,
+        val clientMsgId: Long,
+        val seqId: Int,
+        val sender: String,
+        val text: String,
+        val ts: Long
+    )
+
+    data class OutboxItem(val clientMsgId: Long, val roomId: String, val frame: ByteArray)
+
+    data class AuthRecord(
+        val userId: String,
+        val pubKeyB64: String,
+        val salt: ByteArray,
+        val iv: ByteArray,
+        val cipher: ByteArray
+    )
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE contacts (
+                room_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                peer_handle TEXT NOT NULL DEFAULT '',
+                peer_pub_key TEXT NOT NULL DEFAULT '',
+                unread_count INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE messages (
+                local_key TEXT PRIMARY KEY,
+                room_id TEXT NOT NULL,
+                client_msg_id INTEGER NOT NULL,
+                seq_id INTEGER NOT NULL,
+                sender TEXT NOT NULL,
+                text TEXT NOT NULL,
+                ts INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE outbox (
+                client_msg_id INTEGER PRIMARY KEY,
+                room_id TEXT NOT NULL,
+                frame BLOB NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE auth (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                pub_key TEXT NOT NULL,
+                salt BLOB NOT NULL,
+                iv BLOB NOT NULL,
+                cipher BLOB NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS contacts")
+        db.execSQL("DROP TABLE IF EXISTS messages")
+        db.execSQL("DROP TABLE IF EXISTS outbox")
+        db.execSQL("DROP TABLE IF EXISTS auth")
+        onCreate(db)
+    }
+
+    fun saveAuth(rec: AuthRecord) {
+        val cv = ContentValues().apply {
+            put("id", "primary")
+            put("user_id", rec.userId)
+            put("pub_key", rec.pubKeyB64)
+            put("salt", rec.salt)
+            put("iv", rec.iv)
+            put("cipher", rec.cipher)
+        }
+        writableDatabase.insertWithOnConflict("auth", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getAuth(): AuthRecord? {
+        readableDatabase.rawQuery(
+            "SELECT user_id, pub_key, salt, iv, cipher FROM auth WHERE id = 'primary'",
+            null
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return AuthRecord(c.getString(0), c.getString(1), c.getBlob(2), c.getBlob(3), c.getBlob(4))
+            }
+        }
+        return null
+    }
+
+    fun saveContact(contact: Contact) {
+        val cv = ContentValues().apply {
+            put("room_id", contact.roomId)
+            put("name", contact.name)
+            put("peer_handle", contact.peerHandle)
+            put("peer_pub_key", contact.peerPubKey)
+            put("unread_count", contact.unreadCount)
+        }
+        writableDatabase.insertWithOnConflict("contacts", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteContact(roomId: String) {
+        writableDatabase.delete("contacts", "room_id = ?", arrayOf(roomId))
+    }
+
+    fun incrementUnread(roomId: String, delta: Int) {
+        if (delta <= 0) return
+        writableDatabase.execSQL(
+            "UPDATE contacts SET unread_count = unread_count + ? WHERE room_id = ?",
+            arrayOf(delta, roomId)
+        )
+    }
+
+    fun clearUnread(roomId: String) {
+        writableDatabase.execSQL("UPDATE contacts SET unread_count = 0 WHERE room_id = ?", arrayOf(roomId))
+    }
+
+    fun getContacts(): List<Contact> {
+        val list = ArrayList<Contact>()
+        readableDatabase.rawQuery(
+            "SELECT room_id, name, peer_handle, peer_pub_key, unread_count FROM contacts ORDER BY unread_count DESC, name ASC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(Contact(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4)))
+            }
+        }
+        return list
+    }
+
+    fun saveMessage(msg: ChatMessage) {
+        val cv = ContentValues().apply {
+            put("local_key", msg.localKey)
+            put("room_id", msg.roomId)
+            put("client_msg_id", msg.clientMsgId)
+            put("seq_id", msg.seqId)
+            put("sender", msg.sender)
+            put("text", msg.text)
+            put("ts", msg.ts)
+        }
+        writableDatabase.insertWithOnConflict("messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        writableDatabase.execSQL(
+            "DELETE FROM messages WHERE local_key NOT IN (SELECT local_key FROM messages ORDER BY ts DESC LIMIT 500)"
+        )
+    }
+
+    fun getMessages(roomId: String): List<ChatMessage> {
+        val list = ArrayList<ChatMessage>()
+        readableDatabase.rawQuery(
+            "SELECT local_key, room_id, client_msg_id, seq_id, sender, text, ts FROM messages WHERE room_id = ? ORDER BY ts ASC",
+            arrayOf(roomId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    ChatMessage(
+                        c.getString(0), c.getString(1), c.getLong(2), c.getInt(3),
+                        c.getString(4), c.getString(5), c.getLong(6)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getMaxSeq(roomId: String): Int {
+        readableDatabase.rawQuery("SELECT COALESCE(MAX(seq_id), 0) FROM messages WHERE room_id = ?", arrayOf(roomId)).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    fun enqueueOutbox(clientMsgId: Long, roomId: String, frame: ByteArray) {
+        val cv = ContentValues().apply {
+            put("client_msg_id", clientMsgId)
+            put("room_id", roomId)
+            put("frame", frame)
+        }
+        writableDatabase.insertWithOnConflict("outbox", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getOutbox(roomId: String): List<OutboxItem> {
+        val list = ArrayList<OutboxItem>()
+        readableDatabase.rawQuery("SELECT client_msg_id, room_id, frame FROM outbox WHERE room_id = ?", arrayOf(roomId)).use { c ->
+            while (c.moveToNext()) {
+                list.add(OutboxItem(c.getLong(0), c.getString(1), c.getBlob(2)))
+            }
+        }
+        return list
+    }
+
+    fun getOutboxIds(): Set<Long> {
+        val set = HashSet<Long>()
+        readableDatabase.rawQuery("SELECT client_msg_id FROM outbox", null).use { c ->
+            while (c.moveToNext()) set.add(c.getLong(0))
+        }
+        return set
+    }
+
+    fun deleteOutbox(clientMsgId: Long) {
+        writableDatabase.delete("outbox", "client_msg_id = ?", arrayOf(clientMsgId.toString()))
+    }
+}

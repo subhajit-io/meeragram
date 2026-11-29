@@ -65,6 +65,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var msgInput: EditText
     private lateinit var chatRecycler: RecyclerView
     private lateinit var chatEmpty: TextView
+    private lateinit var scrollDownBtn: TextView
+    private lateinit var replyBar: LinearLayout
+    private lateinit var replyPreview: TextView
+    private var replyingSnippet: String? = null
 
     private var unlockedPrivPkcs8 = ""
 
@@ -80,10 +84,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val contactsAdapter = ContactsAdapter()
-    private val msgAdapter = MessageAdapter { localKey ->
-        db.deleteMessage(localKey)
-        renderMessages()
-    }
+    private val msgAdapter = MessageAdapter(
+        onDeleteMessage = { localKey ->
+            db.deleteMessage(localKey)
+            renderMessages()
+        },
+        onReplyMessage = { snippet ->
+            replyingSnippet = snippet.replace("\n", " ").take(60)
+            replyPreview.text = "Replying to: $replyingSnippet"
+            replyBar.visibility = View.VISIBLE
+        }
+    )
 
     private val ioExec = Executors.newSingleThreadExecutor()
     private val sseExec = Executors.newSingleThreadExecutor()
@@ -131,6 +142,24 @@ class MainActivity : AppCompatActivity() {
         msgInput = findViewById(R.id.msgInput)
         chatRecycler = findViewById(R.id.chatRecycler)
         chatEmpty = findViewById(R.id.chatEmpty)
+        scrollDownBtn = findViewById(R.id.scrollDownBtn)
+        replyBar = findViewById(R.id.replyBar)
+        replyPreview = findViewById(R.id.replyPreview)
+        scrollDownBtn.background = pillDrawable("#FFFFFF", 100f, elevated = true)
+        scrollDownBtn.setOnClickListener {
+            val cnt = msgAdapter.itemCount
+            if (cnt > 0) chatRecycler.smoothScrollToPosition(cnt - 1)
+        }
+        findViewById<View>(R.id.replyCancelBtn).setOnClickListener {
+            replyingSnippet = null
+            replyBar.visibility = View.GONE
+        }
+        chatRecycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                scrollDownBtn.visibility = if (rv.canScrollVertically(1)) View.VISIBLE else View.GONE
+            }
+        })
+        homeStatusLabel.setOnClickListener { shareMyId() }
 
         val addContactBtn = findViewById<TextView>(R.id.addContactBtn)
         val settingsBtn = findViewById<TextView>(R.id.settingsBtn)
@@ -408,6 +437,18 @@ class MainActivity : AppCompatActivity() {
         renderContacts()
     }
 
+    private fun shareMyId() {
+        if (myUserId.isEmpty()) return
+        val shareText = "Message me on meeragram! My ID: $myUserId"
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("meeragram ID", myUserId))
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        startActivity(Intent.createChooser(intent, "Share My meeragram ID"))
+    }
+
     private fun openContact(c: ChatDb.Contact) {
         currentRoomId = c.roomId
         currentPeerHandle = c.peerHandle
@@ -453,17 +494,19 @@ class MainActivity : AppCompatActivity() {
         homeStatusLabel.text = if (q.isNotEmpty()) {
             "Offline search: ${filtered.size} chat(s) matched"
         } else {
-            "My ID: @$myUserId • ${if (simOffline) "Offline" else "Online"}"
+            "My ID: @$myUserId • Tap to share"
         }
     }
 
     private fun showAddContactDialog() {
         val peerEt = EditText(this).apply { hint = "Friend's 6-char ID (yours: $myUserId)" }
+        val nickEt = EditText(this).apply { hint = "Nickname (optional, stored locally)" }
         val statusTv = TextView(this).apply { textSize = 12f; text = "Loading online IDs..." }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 8)
             addView(peerEt)
+            addView(nickEt)
             addView(statusTv)
         }
         ioExec.execute {
@@ -478,6 +521,7 @@ class MainActivity : AppCompatActivity() {
             .setView(layout)
             .setPositiveButton("Start Chat") { _, _ ->
                 val peer = peerEt.text.toString().trim().lowercase()
+                val nick = nickEt.text.toString().trim().ifEmpty { peer }
                 if (peer.isEmpty() || peer == myUserId) return@setPositiveButton
                 ioExec.execute {
                     val pubKey = try { RelayClient.fetchPubKey(relayUrl, peer) } catch (_: Exception) { "" }
@@ -486,7 +530,7 @@ class MainActivity : AppCompatActivity() {
                             homeStatusLabel.text = "Could not fetch public key for @$peer"
                         } else {
                             val roomId = dmRoomFor(myUserId, peer)
-                            val c = ChatDb.Contact(roomId, peer, peer, pubKey, 0)
+                            val c = ChatDb.Contact(roomId, nick, peer, pubKey, 0)
                             db.saveContact(c)
                             openContact(c)
                         }
@@ -568,8 +612,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun sendMessage() {
-        val text = msgInput.text.toString().trim()
-        if (text.isEmpty() || currentRoomId.isEmpty() || currentPeerPubKey.isEmpty()) return
+        val rawText = msgInput.text.toString().trim()
+        if (rawText.isEmpty() || currentRoomId.isEmpty() || currentPeerPubKey.isEmpty()) return
+        val text = if (!replyingSnippet.isNullOrEmpty()) "> $replyingSnippet\n$rawText" else rawText
+        replyingSnippet = null
+        replyBar.visibility = View.GONE
         val roomId = currentRoomId
         val peerPub = currentPeerPubKey
         val clientMsgId = rng.nextInt().toLong() and 0xFFFFFFFFL
@@ -624,12 +671,15 @@ class MainActivity : AppCompatActivity() {
                 val sender = plain.copyOfRange(1, 1 + sLen).toString(Charsets.UTF_8)
                 val tSlice = plain.copyOfRange(1 + sLen, plain.size)
                 val text = if (msg.isCompressed) MicroPacket.decompressText(tSlice) else tSlice.toString(Charsets.UTF_8)
+                val contact = db.getContacts(includeBlocked = true).find { it.roomId == roomId }
+                if (contact?.blocked == true) continue
                 db.saveMessage(
                     ChatDb.ChatMessage("$roomId-$sender-${msg.clientMsgId}-${msg.seqId}", roomId, msg.clientMsgId, msg.seqId, sender, text, System.currentTimeMillis() + msg.seqId)
                 )
                 count++
-                if ((chatScreen.visibility != View.VISIBLE || roomId != currentRoomId) && sender != myUserId) {
-                    showLocalNotification("@$sender", text)
+                if ((chatScreen.visibility != View.VISIBLE || roomId != currentRoomId) && sender != myUserId && contact?.muted != true) {
+                    val label = contact?.name ?: "@$sender"
+                    showLocalNotification(label, text)
                 }
             } catch (_: Exception) {}
         }
@@ -737,14 +787,14 @@ class MainActivity : AppCompatActivity() {
             holder.rowRoot.elevation = if (selected) 6f else 0f
             holder.avatar.text = c.name.take(1).uppercase(Locale.getDefault())
             holder.avatar.background = pillDrawable(avatarColor(c.name), 100f)
-            holder.name.text = "@${c.name}"
+            holder.name.text = if (c.muted) "${c.name} 🔕" else c.name
 
             val last = db.getLastMessage(c.roomId)
             if (last != null) {
                 holder.sub.text = if (last.sender == myUserId) "You: ${last.text}" else last.text
                 holder.time.text = timeFmt.format(Date(last.ts))
             } else {
-                holder.sub.text = "Tap to chat"
+                holder.sub.text = "@${c.peerHandle}"
                 holder.time.text = ""
             }
             if (c.unreadCount > 0) {
@@ -756,22 +806,59 @@ class MainActivity : AppCompatActivity() {
             }
             holder.rowRoot.setOnClickListener { openContact(c) }
             holder.rowRoot.setOnLongClickListener {
-                db.deleteContact(c.roomId); renderContacts(); true
+                val opts = arrayOf(
+                    "Rename Nickname",
+                    if (c.muted) "Unmute Notifications" else "Mute Notifications",
+                    "Block Contact",
+                    "Delete Chat"
+                )
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(c.name)
+                    .setItems(opts) { _, which ->
+                        when (which) {
+                            0 -> {
+                                val et = EditText(this@MainActivity).apply { setText(c.name) }
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Rename Contact")
+                                    .setView(et)
+                                    .setPositiveButton("Save") { _, _ ->
+                                        val n = et.text.toString().trim()
+                                        if (n.isNotEmpty()) {
+                                            db.renameContact(c.roomId, n)
+                                            renderContacts()
+                                        }
+                                    }
+                                    .setNegativeButton("Cancel", null)
+                                    .show()
+                            }
+                            1 -> { db.setContactMuted(c.roomId, !c.muted); renderContacts() }
+                            2 -> { db.setContactBlocked(c.roomId, true); renderContacts() }
+                            3 -> { db.deleteContact(c.roomId); renderContacts() }
+                        }
+                    }
+                    .show()
+                true
             }
         }
     }
 
-    private class MessageAdapter(private val onDeleteMessage: (String) -> Unit) : RecyclerView.Adapter<MessageAdapter.VH>() {
+    private class MessageAdapter(
+        private val onDeleteMessage: (String) -> Unit,
+        private val onReplyMessage: (String) -> Unit
+    ) : RecyclerView.Adapter<MessageAdapter.VH>() {
         private var items: List<ChatDb.ChatMessage> = emptyList()
         private var pendingIds: Set<Long> = emptySet()
         private var myId: String = ""
         private val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
+        private val dayKeyFmt = SimpleDateFormat("yyyyMMdd", Locale.getDefault())
+        private val dateLabelFmt = SimpleDateFormat("MMM d", Locale.getDefault())
 
         fun submit(list: List<ChatDb.ChatMessage>, pending: Set<Long>, me: String) {
             items = list; pendingIds = pending; myId = me; notifyDataSetChanged()
         }
 
         class VH(val root: View) : RecyclerView.ViewHolder(root) {
+            val dateHeader: TextView = root.findViewById(R.id.dateHeader)
             val bubble: LinearLayout = root.findViewById(R.id.msgBubble)
             val body: TextView = root.findViewById(R.id.msgBody)
             val meta: TextView = root.findViewById(R.id.msgMeta)
@@ -784,6 +871,25 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val m = items[position]
+            val curDay = dayKeyFmt.format(Date(m.ts))
+            val prevDay = if (position > 0) dayKeyFmt.format(Date(items[position - 1].ts)) else ""
+            if (curDay != prevDay) {
+                val today = dayKeyFmt.format(Date())
+                val yesterday = dayKeyFmt.format(Date(System.currentTimeMillis() - 86_400_000L))
+                holder.dateHeader.text = when (curDay) {
+                    today -> "Today"
+                    yesterday -> "Yesterday"
+                    else -> dateLabelFmt.format(Date(m.ts))
+                }
+                holder.dateHeader.background = GradientDrawable().apply {
+                    cornerRadius = 24f
+                    setColor(Color.parseColor("#E2E8F0"))
+                }
+                holder.dateHeader.visibility = View.VISIBLE
+            } else {
+                holder.dateHeader.visibility = View.GONE
+            }
+
             val mine = m.sender == myId
             val timeStr = timeFmt.format(Date(m.ts))
             holder.body.text = m.text
@@ -801,12 +907,18 @@ class MainActivity : AppCompatActivity() {
                 setColor(Color.parseColor(if (mine) "#0A84FF" else "#FFFFFF"))
             }
             holder.bubble.setOnLongClickListener {
-                AlertDialog.Builder(holder.root.context)
-                    .setTitle("Delete Message?")
-                    .setPositiveButton("Delete") { _, _ ->
-                        onDeleteMessage(m.localKey)
+                val ctx = holder.root.context
+                AlertDialog.Builder(ctx)
+                    .setItems(arrayOf("Reply", "Copy", "Delete")) { _, which ->
+                        when (which) {
+                            0 -> onReplyMessage(m.text)
+                            1 -> {
+                                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("message", m.text))
+                            }
+                            2 -> onDeleteMessage(m.localKey)
+                        }
                     }
-                    .setNegativeButton("Cancel", null)
                     .show()
                 true
             }

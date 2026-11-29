@@ -5,14 +5,16 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 4) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 5) {
 
     data class Contact(
         val roomId: String,
         val name: String,
         val peerHandle: String,
         val peerPubKey: String,
-        val unreadCount: Int = 0
+        val unreadCount: Int = 0,
+        val muted: Boolean = false,
+        val blocked: Boolean = false
     )
 
     data class ChatMessage(
@@ -43,7 +45,9 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
                 name TEXT NOT NULL,
                 peer_handle TEXT NOT NULL DEFAULT '',
                 peer_pub_key TEXT NOT NULL DEFAULT '',
-                unread_count INTEGER NOT NULL DEFAULT 0
+                unread_count INTEGER NOT NULL DEFAULT 0,
+                muted INTEGER NOT NULL DEFAULT 0,
+                blocked INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -92,8 +96,12 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion == 3 && newVersion == 4) {
-            db.execSQL("CREATE TABLE IF NOT EXISTS drafts (room_id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')")
+        if (oldVersion in 3..4 && newVersion == 5) {
+            if (oldVersion == 3) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS drafts (room_id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')")
+            }
+            db.execSQL("ALTER TABLE contacts ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE contacts ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
             return
         }
         db.execSQL("DROP TABLE IF EXISTS contacts")
@@ -135,8 +143,25 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
             put("peer_handle", contact.peerHandle)
             put("peer_pub_key", contact.peerPubKey)
             put("unread_count", contact.unreadCount)
+            put("muted", if (contact.muted) 1 else 0)
+            put("blocked", if (contact.blocked) 1 else 0)
         }
         writableDatabase.insertWithOnConflict("contacts", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun renameContact(roomId: String, newName: String) {
+        val cv = ContentValues().apply { put("name", newName) }
+        writableDatabase.update("contacts", cv, "room_id = ?", arrayOf(roomId))
+    }
+
+    fun setContactMuted(roomId: String, muted: Boolean) {
+        val cv = ContentValues().apply { put("muted", if (muted) 1 else 0) }
+        writableDatabase.update("contacts", cv, "room_id = ?", arrayOf(roomId))
+    }
+
+    fun setContactBlocked(roomId: String, blocked: Boolean) {
+        val cv = ContentValues().apply { put("blocked", if (blocked) 1 else 0) }
+        writableDatabase.update("contacts", cv, "room_id = ?", arrayOf(roomId))
     }
 
     fun deleteContact(roomId: String) {
@@ -155,14 +180,20 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
         writableDatabase.execSQL("UPDATE contacts SET unread_count = 0 WHERE room_id = ?", arrayOf(roomId))
     }
 
-    fun getContacts(): List<Contact> {
+    fun getContacts(includeBlocked: Boolean = false): List<Contact> {
         val list = ArrayList<Contact>()
+        val where = if (includeBlocked) "" else "WHERE blocked = 0 "
         readableDatabase.rawQuery(
-            "SELECT room_id, name, peer_handle, peer_pub_key, unread_count FROM contacts ORDER BY unread_count DESC, name ASC",
+            "SELECT room_id, name, peer_handle, peer_pub_key, unread_count, muted, blocked FROM contacts ${where}ORDER BY unread_count DESC, name ASC",
             null
         ).use { c ->
             while (c.moveToNext()) {
-                list.add(Contact(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getInt(4)))
+                list.add(
+                    Contact(
+                        c.getString(0), c.getString(1), c.getString(2),
+                        c.getString(3), c.getInt(4), c.getInt(5) == 1, c.getInt(6) == 1
+                    )
+                )
             }
         }
         return list

@@ -4,11 +4,15 @@ import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -19,6 +23,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationCompat
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -47,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabUnread: TextView
     private lateinit var tabEncrypted: TextView
     private lateinit var homeStatusLabel: TextView
+    private lateinit var searchInput: EditText
     private lateinit var contactsRecycler: RecyclerView
 
     private lateinit var chatAvatar: TextView
@@ -56,8 +62,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var msgInput: EditText
     private lateinit var chatRecycler: RecyclerView
 
+    private var unlockedPrivPkcs8 = ""
+
+    private val speechLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                val cur = msgInput.text.toString()
+                msgInput.setText(if (cur.isBlank()) spoken else "$cur $spoken")
+                msgInput.setSelection(msgInput.text.length)
+            }
+        }
+    }
+
     private val contactsAdapter = ContactsAdapter()
-    private val msgAdapter = MessageAdapter()
+    private val msgAdapter = MessageAdapter { localKey ->
+        db.deleteMessage(localKey)
+        renderMessages()
+    }
 
     private val ioExec = Executors.newSingleThreadExecutor()
     private val sseExec = Executors.newSingleThreadExecutor()
@@ -94,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         tabUnread = findViewById(R.id.tabUnread)
         tabEncrypted = findViewById(R.id.tabEncrypted)
         homeStatusLabel = findViewById(R.id.homeStatusLabel)
+        searchInput = findViewById(R.id.searchInput)
         contactsRecycler = findViewById(R.id.contactsRecycler)
 
         chatAvatar = findViewById(R.id.chatAvatar)
@@ -128,6 +151,43 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.syncBtn).setOnClickListener { burstSync() }
         findViewById<Button>(R.id.sendBtn).setOnClickListener { sendMessage() }
+        findViewById<Button>(R.id.clearChatBtn).setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Clear Chat?")
+                .setMessage("Delete all local messages in this chat?")
+                .setPositiveButton("Clear") { _, _ ->
+                    db.clearRoomMessages(currentRoomId)
+                    renderMessages()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        findViewById<Button>(R.id.micBtn).setOnClickListener {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak message (offline supported)")
+            }
+            try {
+                speechLauncher.launch(intent)
+            } catch (_: Exception) {
+                netLabel.text = "Voice input unavailable on this device"
+            }
+        }
+        msgInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                if (currentRoomId.isNotEmpty()) db.saveDraft(currentRoomId, s?.toString() ?: "")
+            }
+        })
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                renderContacts(s?.toString() ?: "")
+            }
+        })
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -184,7 +244,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(passEt)
         layout.addView(errTv)
 
-        val dlg = AlertDialog.Builder(this)
+        val dlgBuilder = AlertDialog.Builder(this)
             .setTitle(if (existing == null) "Create Offline Secure ID" else "Unlock @${existing.userId}")
             .setMessage(
                 if (existing == null)
@@ -195,9 +255,30 @@ class MainActivity : AppCompatActivity() {
             .setView(layout)
             .setCancelable(false)
             .setPositiveButton(if (existing == null) "Generate ID & Enter" else "Unlock", null)
-            .create()
+
+        if (existing != null && BiometricHelper.isAvailable(this) && BiometricHelper.isEnrolled(this)) {
+            dlgBuilder.setNeutralButton("👆 Biometric", null)
+        }
+        val dlg = dlgBuilder.create()
 
         dlg.setOnShowListener {
+            if (existing != null && BiometricHelper.isAvailable(this) && BiometricHelper.isEnrolled(this)) {
+                dlg.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                    BiometricHelper.unlock(
+                        this,
+                        onSuccess = { privB64 ->
+                            unlockedPrivPkcs8 = privB64
+                            myUserId = existing.userId
+                            myPubKeyB64 = existing.pubKeyB64
+                            myPrivateKey = CryptoHelper.importPrivateKeyB64(privB64)
+                            failedAttempts = 0
+                            dlg.dismiss()
+                            onUnlocked()
+                        },
+                        onError = { msg -> errTv.text = msg }
+                    )
+                }
+            }
             dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val pass = passEt.text.toString()
                 if (existing == null) {
@@ -212,6 +293,7 @@ class MainActivity : AppCompatActivity() {
                     val iv = cipherWithIv.copyOfRange(0, 12)
                     val cipher = cipherWithIv.copyOfRange(12, cipherWithIv.size)
                     db.saveAuth(ChatDb.AuthRecord(id.userId, id.pubKeyB64, salt, iv, cipher))
+                    unlockedPrivPkcs8 = id.privPkcs8B64
                     myUserId = id.userId
                     myPubKeyB64 = id.pubKeyB64
                     myPrivateKey = id.privateKey
@@ -226,9 +308,11 @@ class MainActivity : AppCompatActivity() {
                         val wrapKey = CryptoHelper.deriveWrapKey(pass, existing.salt)
                         val combined = existing.iv + existing.cipher
                         val plain = CryptoHelper.decryptPayload(wrapKey, combined, "auth", existing.userId)
+                        val privB64 = plain.toString(Charsets.UTF_8)
+                        unlockedPrivPkcs8 = privB64
                         myUserId = existing.userId
                         myPubKeyB64 = existing.pubKeyB64
-                        myPrivateKey = CryptoHelper.importPrivateKeyB64(plain.toString(Charsets.UTF_8))
+                        myPrivateKey = CryptoHelper.importPrivateKeyB64(privB64)
                         failedAttempts = 0
                         dlg.dismiss()
                         onUnlocked()
@@ -292,6 +376,8 @@ class MainActivity : AppCompatActivity() {
         chatAvatar.text = c.name.take(1).uppercase(Locale.getDefault())
         chatAvatar.background = pillDrawable(avatarColor(c.name), 100f)
         e2eeBtn.text = "🔒"
+        msgInput.setText(db.getDraft(c.roomId))
+        msgInput.setSelection(msgInput.text.length)
 
         contactsScreen.visibility = View.GONE
         chatScreen.visibility = View.VISIBLE
@@ -300,7 +386,7 @@ class MainActivity : AppCompatActivity() {
         startSseLoop()
     }
 
-    private fun renderContacts() {
+    private fun renderContacts(query: String = searchInput.text.toString()) {
         tabAll.background = if (activeFilter == FilterTab.ALL) pillDrawable("#FFFFFF", 36f) else null
         tabAll.setTextColor(Color.parseColor(if (activeFilter == FilterTab.ALL) "#0F172A" else "#64748B"))
         tabUnread.background = if (activeFilter == FilterTab.UNREAD) pillDrawable("#FFFFFF", 36f) else null
@@ -312,13 +398,19 @@ class MainActivity : AppCompatActivity() {
         val totalUnread = all.sumOf { it.unreadCount }
         tabUnread.text = if (totalUnread > 0) "Unread ($totalUnread)" else "Unread"
 
-        val filtered = when (activeFilter) {
-            FilterTab.ALL -> all
-            FilterTab.UNREAD -> all.filter { it.unreadCount > 0 }
-            FilterTab.ENCRYPTED -> all
+        val q = query.trim().lowercase()
+        val msgHitRooms = if (q.isNotEmpty()) db.searchMessages(q).map { it.roomId }.toSet() else emptySet()
+        val filtered = all.filter { c ->
+            val tabOk = if (activeFilter == FilterTab.UNREAD) c.unreadCount > 0 else true
+            val searchOk = q.isEmpty() || c.name.lowercase().contains(q) || msgHitRooms.contains(c.roomId)
+            tabOk && searchOk
         }
         contactsAdapter.submit(filtered, currentRoomId)
-        homeStatusLabel.text = "My ID: @$myUserId • ${if (simOffline) "Offline" else "Online"}"
+        homeStatusLabel.text = if (q.isNotEmpty()) {
+            "Offline search: ${filtered.size} chat(s) matched"
+        } else {
+            "My ID: @$myUserId • ${if (simOffline) "Offline" else "Online"}"
+        }
     }
 
     private fun showAddContactDialog() {
@@ -372,6 +464,20 @@ class MainActivity : AppCompatActivity() {
         layout.addView(idTv)
         layout.addView(relayEt)
         layout.addView(offlineCb)
+        if (BiometricHelper.isAvailable(this) && unlockedPrivPkcs8.isNotEmpty()) {
+            val bioBtn = Button(this).apply {
+                text = if (BiometricHelper.isEnrolled(this@MainActivity)) "👆 Re-bind Biometric Unlock" else "👆 Enable Biometric Unlock"
+                setOnClickListener {
+                    BiometricHelper.enroll(
+                        this@MainActivity,
+                        unlockedPrivPkcs8,
+                        onSuccess = { homeStatusLabel.text = "Biometric unlock enabled" },
+                        onError = { msg -> homeStatusLabel.text = msg }
+                    )
+                }
+            }
+            layout.addView(bioBtn)
+        }
 
         AlertDialog.Builder(this)
             .setTitle("Profile & Settings")
@@ -423,6 +529,7 @@ class MainActivity : AppCompatActivity() {
         val peerPub = currentPeerPubKey
         val clientMsgId = rng.nextInt().toLong() and 0xFFFFFFFFL
         msgInput.setText("")
+        db.saveDraft(roomId, "")
 
         ioExec.execute {
             try {
@@ -594,7 +701,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private class MessageAdapter : RecyclerView.Adapter<MessageAdapter.VH>() {
+    private class MessageAdapter(private val onDeleteMessage: (String) -> Unit) : RecyclerView.Adapter<MessageAdapter.VH>() {
         private var items: List<ChatDb.ChatMessage> = emptyList()
         private var pendingIds: Set<Long> = emptySet()
         private var myId: String = ""
@@ -628,6 +735,16 @@ class MainActivity : AppCompatActivity() {
             holder.bubble.background = GradientDrawable().apply {
                 cornerRadius = 40f
                 setColor(Color.parseColor(if (mine) "#0A84FF" else "#E5E9F0"))
+            }
+            holder.bubble.setOnLongClickListener {
+                AlertDialog.Builder(holder.root.context)
+                    .setTitle("Delete Message?")
+                    .setPositiveButton("Delete") { _, _ ->
+                        onDeleteMessage(m.localKey)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                true
             }
         }
     }

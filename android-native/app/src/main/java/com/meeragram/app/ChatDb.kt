@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 3) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 4) {
 
     data class Contact(
         val roomId: String,
@@ -81,13 +81,26 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE drafts (
+                room_id TEXT PRIMARY KEY,
+                text TEXT NOT NULL DEFAULT ''
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion == 3 && newVersion == 4) {
+            db.execSQL("CREATE TABLE IF NOT EXISTS drafts (room_id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')")
+            return
+        }
         db.execSQL("DROP TABLE IF EXISTS contacts")
         db.execSQL("DROP TABLE IF EXISTS messages")
         db.execSQL("DROP TABLE IF EXISTS outbox")
         db.execSQL("DROP TABLE IF EXISTS auth")
+        db.execSQL("DROP TABLE IF EXISTS drafts")
         onCreate(db)
     }
 
@@ -224,5 +237,50 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
 
     fun deleteOutbox(clientMsgId: Long) {
         writableDatabase.delete("outbox", "client_msg_id = ?", arrayOf(clientMsgId.toString()))
+    }
+
+    fun deleteMessage(localKey: String) {
+        writableDatabase.delete("messages", "local_key = ?", arrayOf(localKey))
+    }
+
+    fun clearRoomMessages(roomId: String) {
+        writableDatabase.delete("messages", "room_id = ?", arrayOf(roomId))
+    }
+
+    fun searchMessages(query: String): List<ChatMessage> {
+        val list = ArrayList<ChatMessage>()
+        val like = "%${query.trim()}%"
+        readableDatabase.rawQuery(
+            "SELECT local_key, room_id, client_msg_id, seq_id, sender, text, ts FROM messages WHERE text LIKE ? OR sender LIKE ? ORDER BY ts DESC LIMIT 50",
+            arrayOf(like, like)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    ChatMessage(
+                        c.getString(0), c.getString(1), c.getLong(2), c.getInt(3),
+                        c.getString(4), c.getString(5), c.getLong(6)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun saveDraft(roomId: String, text: String) {
+        if (text.isEmpty()) {
+            writableDatabase.delete("drafts", "room_id = ?", arrayOf(roomId))
+            return
+        }
+        val cv = ContentValues().apply {
+            put("room_id", roomId)
+            put("text", text)
+        }
+        writableDatabase.insertWithOnConflict("drafts", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getDraft(roomId: String): String {
+        readableDatabase.rawQuery("SELECT text FROM drafts WHERE room_id = ?", arrayOf(roomId)).use { c ->
+            return if (c.moveToFirst()) c.getString(0) else ""
+        }
     }
 }

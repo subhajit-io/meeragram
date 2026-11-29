@@ -566,6 +566,24 @@ class MainActivity : AppCompatActivity() {
             }
             layout.addView(bioBtn)
         }
+        val blockedList = db.getContacts(includeBlocked = true).filter { it.blocked }
+        if (blockedList.isNotEmpty()) {
+            val blockedBtn = Button(this).apply {
+                text = "Blocked Contacts (${blockedList.size}) • Tap to Unblock"
+                setOnClickListener {
+                    val names = blockedList.map { "${it.name} (@${it.peerHandle})" }.toTypedArray()
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Tap Contact to Unblock")
+                        .setItems(names) { _, idx ->
+                            db.setContactBlocked(blockedList[idx].roomId, false)
+                            renderContacts()
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                }
+            }
+            layout.addView(blockedBtn)
+        }
 
         AlertDialog.Builder(this)
             .setTitle("Profile & Settings")

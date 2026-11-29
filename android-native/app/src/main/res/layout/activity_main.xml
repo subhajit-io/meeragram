@@ -272,4 +272,39 @@
                 android:textColor="#FFFFFF" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- WhatsApp-style Splash Overlay -->
+    <LinearLayout
+        android:id="@+id/splashScreen"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F5F7FA"
+        android:gravity="center"
+        android:orientation="vertical">
+
+        <ImageView
+            android:id="@+id/splashLogo"
+            android:layout_width="112dp"
+            android:layout_height="112dp"
+            android:contentDescription="meeragram logo"
+            android:src="@drawable/ic_launcher_fg" />
+
+        <TextView
+            android:id="@+id/splashTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:text="meeragram"
+            android:textColor="#0F172A"
+            android:textSize="28sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Encrypted • Offline-First"
+            android:textColor="#64748B"
+            android:textSize="13sp" />
+    </LinearLayout>
 </FrameLayout>

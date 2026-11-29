@@ -17,9 +17,11 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -200,7 +202,35 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        showMandatoryAuthDialog()
+        val splashScreen = findViewById<LinearLayout>(R.id.splashScreen)
+        val splashLogo = findViewById<ImageView>(R.id.splashLogo)
+        val splashTitle = findViewById<TextView>(R.id.splashTitle)
+        splashLogo.scaleX = 0.6f
+        splashLogo.scaleY = 0.6f
+        splashLogo.alpha = 0f
+        splashTitle.alpha = 0f
+
+        splashLogo.animate()
+            .scaleX(1f).scaleY(1f).alpha(1f)
+            .setDuration(550)
+            .setInterpolator(OvershootInterpolator(1.3f))
+            .start()
+        splashTitle.animate()
+            .alpha(1f)
+            .setStartDelay(200)
+            .setDuration(400)
+            .start()
+
+        splashScreen.postDelayed({
+            splashScreen.animate()
+                .alpha(0f)
+                .setDuration(250)
+                .withEndAction {
+                    splashScreen.visibility = View.GONE
+                    showMandatoryAuthDialog()
+                }
+                .start()
+        }, 1250)
     }
 
     override fun onDestroy() {

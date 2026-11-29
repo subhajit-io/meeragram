@@ -314,6 +314,46 @@
       border: 1px solid #CBD5E1;
     }
     .authErr { font-size: 0.8rem; color: #DC2626; min-height: 18px; }
+    .splashOverlay {
+      position: fixed;
+      inset: 0;
+      background: #F5F7FA;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 2000;
+      transition: opacity 0.3s ease;
+    }
+    .splashLogo {
+      width: 108px;
+      height: 108px;
+      border-radius: 26px;
+      box-shadow: 0 14px 36px rgba(225, 29, 72, 0.25);
+      animation: splashPop 0.6s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+    }
+    .splashName {
+      margin-top: 16px;
+      font-size: 1.75rem;
+      font-weight: 800;
+      color: #0F172A;
+      letter-spacing: -0.02em;
+      animation: splashFade 0.5s ease 0.15s both;
+    }
+    .splashTag {
+      margin-top: 4px;
+      font-size: 0.82rem;
+      color: #64748B;
+      animation: splashFade 0.5s ease 0.25s both;
+    }
+    @keyframes splashPop {
+      from { transform: scale(0.6); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+    @keyframes splashFade {
+      from { transform: translateY(8px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
     @media (max-width: 700px) {
       body { padding: 0; }
       .appShell { border-radius: 0; max-height: none; flex-direction: column; }
@@ -373,6 +413,12 @@
         <button type="submit">Send</button>
       </form>
     </section>
+  </div>
+
+  <div class="splashOverlay" id="splashOverlay">
+    <img src="/icon.svg" alt="meeragram" class="splashLogo" />
+    <div class="splashName">meeragram</div>
+    <div class="splashTag">Encrypted • Offline-First</div>
   </div>
 
   <div class="authOverlay" id="authOverlay">
@@ -1079,6 +1125,12 @@
         if (!eventSource) connectStream();
       }
     });
+
+    const splashOverlay = document.getElementById("splashOverlay");
+    setTimeout(() => {
+      splashOverlay.style.opacity = "0";
+      setTimeout(() => { splashOverlay.style.display = "none"; }, 300);
+    }, 1150);
 
     initAuthGate().then(() => renderContacts()).then(render).then(() => {
       registerSelf();

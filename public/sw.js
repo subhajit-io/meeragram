@@ -1,4 +1,4 @@
-const CACHE = "meeragram-v27";
+const CACHE = "meeragram-v28";
 const ASSETS = [
   "/",
   "/protocol/microPacket.mjs",

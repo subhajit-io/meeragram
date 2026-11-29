@@ -301,7 +301,7 @@ const MIME_TYPES = {
 };
 
 export function createRelayServer(store = createRelayStore()) {
-  return http.createServer(async (req, res) => {
+  const srv = http.createServer(async (req, res) => {
     const urlPath = (req.url || "/").split("?")[0];
 
     // Allow native mobile WebView (Capacitor) to call the relay across origins
@@ -418,33 +418,39 @@ export function createRelayServer(store = createRelayStore()) {
 
     if (req.method === "GET" && urlPath === "/events") {
       const fullUrl = new URL(req.url, "http://localhost");
-      const roomParam = fullUrl.searchParams.get("roomId") || "general-chat";
-      const roomHash = hashRoomId(roomParam);
-      const room = store.getRoom(roomHash);
+      const roomParam = fullUrl.searchParams.get("roomId") || "";
+      const handleParam = fullUrl.searchParams.get("handle") || "";
+      const roomHash = roomParam ? hashRoomId(roomParam) : 0;
+      const room = roomParam ? store.getRoom(roomHash) : null;
 
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
       });
-      res.write(`event: proto\ndata: 2\n\nevent: sync\ndata: ${room.seq}\n\n`);
+      res.write(room ? `event: proto\ndata: 2\n\nevent: sync\ndata: ${room.seq}\n\n` : "event: proto\ndata: 2\n\n");
 
-      const unsubscribe = store.subscribe(roomHash, (seq) => {
-        if (!res.writableEnded) {
-          res.write(`event: sync\ndata: ${seq}\n\n`);
-        }
-      });
+      const unsubscribeRoom = room
+        ? store.subscribe(roomHash, (seq) => {
+            if (!res.writableEnded) res.write(`event: sync\ndata: ${seq}\n\n`);
+          })
+        : () => {};
 
-      // Named ping event every 25s so client watchdog detects silent NAT/carrier stalls
+      const unsubscribeInbox = handleParam
+        ? store.subscribeInbox(handleParam, () => {
+            if (!res.writableEnded) res.write("event: dm\ndata: {}\n\n");
+          })
+        : () => {};
+
+      // Single multiplexed 25s ping event (cuts idle SSE traffic in half vs 2 streams)
       const pingTimer = setInterval(() => {
-        if (!res.writableEnded) {
-          res.write("event: ping\ndata:\n\n");
-        }
+        if (!res.writableEnded) res.write("event: ping\ndata:\n\n");
       }, 25000);
 
       const cleanup = () => {
         clearInterval(pingTimer);
-        unsubscribe();
+        unsubscribeRoom();
+        unsubscribeInbox();
       };
       req.on("close", cleanup);
       res.on("close", cleanup);
@@ -528,6 +534,10 @@ export function createRelayServer(store = createRelayStore()) {
     res.writeHead(404);
     res.end("Not Found");
   });
+  // Reuse TCP/TLS connections across burst syncs on 2G links
+  srv.keepAliveTimeout = 65000;
+  srv.headersTimeout = 66000;
+  return srv;
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

@@ -957,6 +957,28 @@
       chatList.scrollTop = chatList.scrollHeight;
     }
 
+    // Compact binary inner payload: [1B senderLen][senderBytes][textBytes] (saves ~13 B vs JSON)
+    function packInnerPayload(senderId, text) {
+      const sBytes = textEncoder.encode(senderId);
+      const rawText = textEncoder.encode(text);
+      const compText = compressText(text);
+      const useComp = compText.length < rawText.length;
+      const tBytes = useComp ? compText : rawText;
+      const out = new Uint8Array(1 + sBytes.length + tBytes.length);
+      out[0] = sBytes.length & 0xff;
+      out.set(sBytes, 1);
+      out.set(tBytes, 1 + sBytes.length);
+      return { plainBytes: out, isCompressed: useComp };
+    }
+
+    function unpackInnerPayload(plainBytes, isCompressed) {
+      const sLen = plainBytes[0];
+      const sender = textDecoder.decode(plainBytes.subarray(1, 1 + sLen));
+      const tSlice = plainBytes.subarray(1 + sLen);
+      const text = isCompressed ? decompressText(tSlice) : textDecoder.decode(tSlice);
+      return { s: sender, t: text };
+    }
+
     async function syncRoom(roomId, peerPubKeyB64, wakeupTo = "") {
       if (!roomId || !peerPubKeyB64) return 0;
       const outbox = (await dbGetAll("outbox")).filter((o) => o.roomId === roomId);
@@ -979,8 +1001,7 @@
         if (!msg.encrypted || !sharedKey) continue; // Never accept plaintext
         try {
           const plainBytes = await decryptPayload(sharedKey, msg.ciphertext, { roomId, sender: "a" });
-          const rawStr = msg.isCompressed ? decompressText(plainBytes) : textDecoder.decode(plainBytes);
-          const parsed = JSON.parse(rawStr);
+          const parsed = unpackInnerPayload(plainBytes, msg.isCompressed);
           await dbPut("messages", {
             localKey: `${roomId}-${parsed.s}-${msg.clientMsgId}-${msg.seqId}`,
             roomId,
@@ -1026,11 +1047,7 @@
       if (!sharedKey) return;
 
       const clientMsgId = Math.floor(Math.random() * 0xffffffff) >>> 0;
-      const innerJson = JSON.stringify({ s: myUserId, t: text });
-      const rawUtf8 = textEncoder.encode(innerJson);
-      const compressed = compressText(innerJson);
-      const isCompressed = compressed.length < rawUtf8.length;
-      const plainBytes = isCompressed ? compressed : rawUtf8;
+      const { plainBytes, isCompressed } = packInnerPayload(myUserId, text);
 
       let frame;
       try {
@@ -1066,14 +1083,28 @@
     function connectStream() {
       disconnectStream();
       const roomId = roomInput.value;
-      if (simOffline || !navigator.onLine || !roomId) return;
+      if (simOffline || !navigator.onLine || (!roomId && !myUserId)) return;
       lastSseAt = Date.now();
-      eventSource = new EventSource(`${getRelayBase()}/events?roomId=${encodeURIComponent(roomId)}`);
+      const params = new URLSearchParams();
+      if (roomId) params.set("roomId", roomId);
+      if (myUserId) params.set("handle", myUserId);
+      eventSource = new EventSource(`${getRelayBase()}/events?${params.toString()}`);
       eventSource.onopen = () => { lastSseAt = Date.now(); reconnectDelayMs = 3000; burstSync(); };
       eventSource.addEventListener("ping", () => { lastSseAt = Date.now(); });
       eventSource.addEventListener("sync", (e) => {
         lastSseAt = Date.now();
         if (Number(e.data || 0) > lastSeenSeq) burstSync();
+      });
+      eventSource.addEventListener("dm", async () => {
+        lastSseAt = Date.now();
+        const contacts = await dbGetAll("contacts");
+        for (const c of contacts) {
+          if (c.roomId !== roomInput.value && c.peerPubKeyB64) {
+            const added = await syncRoom(c.roomId, c.peerPubKeyB64);
+            if (added > 0) await dbPut("contacts", { ...c, unreadCount: (c.unreadCount || 0) + added });
+          }
+        }
+        await renderContacts();
       });
       eventSource.onerror = () => {
         disconnectStream();
@@ -1087,20 +1118,7 @@
     }
 
     function connectInbox() {
-      if (inboxSource) { inboxSource.close(); inboxSource = null; }
-      if (simOffline || !navigator.onLine || !myUserId) return;
-      inboxSource = new EventSource(`${getRelayBase()}/inbox-events?handle=${encodeURIComponent(myUserId)}`);
-      inboxSource.addEventListener("dm", async () => {
-        // Anonymous wakeup: sync known contacts' rooms without server knowing who sent what
-        const contacts = await dbGetAll("contacts");
-        for (const c of contacts) {
-          if (c.roomId !== roomInput.value && c.peerPubKeyB64) {
-            const added = await syncRoom(c.roomId, c.peerPubKeyB64);
-            if (added > 0) await dbPut("contacts", { ...c, unreadCount: (c.unreadCount || 0) + added });
-          }
-        }
-        await renderContacts();
-      });
+      // Multiplexed into the single /events SSE stream to cut idle pings in half
     }
 
     offlineToggle.addEventListener("click", async () => {

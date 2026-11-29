@@ -37,6 +37,14 @@ All features below run **100% on-device with zero network cost**. There is **no 
 
 ---
 
+## Extreme Low-Connectivity Upgrades (2G / < 5 kbps / Dead-Zone)
+
+- [x] **Binary Inner Payload (`[1B senderLen][sender][text]`):** Eliminated JSON wrapping inside E2EE frames, saving ~13 bytes per message.
+- [x] **Multiplexed Single SSE Stream (`/events?roomId=...&handle=...`):** Merged room sync and DM inbox wakeups into one SSE stream, cutting idle keepalive traffic by 50%.
+- [x] **HTTP/1.1 Keep-Alive Reuse (`keepAliveTimeout = 65s`):** Reuses TCP/TLS sockets across `/sync` bursts instead of paying multi-KB handshakes.
+- [ ] **160-Char SMS Fallback:** Encode a compressed E2EE `microPacket` frame as Base85 so urgent messages fit in 1 SMS when mobile data is completely dead.
+- [ ] **Delay-Tolerant Village Mesh (Wi-Fi Direct / Nearby):** Pass queued encrypted `outbox` frames between nearby phones offline until one phone reaches 2G/4G coverage.
+
 ## Guardrails (Always Enforced)
 1. **Play Protect Hygiene:** Never request `READ_CONTACTS`, `READ_SMS`, `CALL_LOG`, or `ACCESS_FINE_LOCATION`.
 2. **Always-On E2EE:** All messaging stays `ECDH P-256` + `AES-256-GCM` with anonymous wire sender (`"a"`).

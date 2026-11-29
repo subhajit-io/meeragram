@@ -564,11 +564,16 @@ class MainActivity : AppCompatActivity() {
         ioExec.execute {
             try {
                 val sharedKey = getSharedKey(roomId, peerPub) ?: return@execute
-                val inner = JSONObject().put("s", myUserId).put("t", text).toString()
-                val rawUtf8 = inner.toByteArray(Charsets.UTF_8)
-                val compressed = MicroPacket.compressText(inner)
+                val sBytes = myUserId.toByteArray(Charsets.UTF_8)
+                val rawUtf8 = text.toByteArray(Charsets.UTF_8)
+                val compressed = MicroPacket.compressText(text)
                 val isCompressed = compressed.size < rawUtf8.size
-                val plain = if (isCompressed) compressed else rawUtf8
+                val tBytes = if (isCompressed) compressed else rawUtf8
+                val plain = ByteArray(1 + sBytes.size + tBytes.size).apply {
+                    this[0] = (sBytes.size and 0xFF).toByte()
+                    System.arraycopy(sBytes, 0, this, 1, sBytes.size)
+                    System.arraycopy(tBytes, 0, this, 1 + sBytes.size, tBytes.size)
+                }
                 val cipher = CryptoHelper.encryptPayload(sharedKey, plain, roomId, "a")
                 val frame = MicroPacket.encodeFrame(
                     roomId = roomId, seqId = 0, clientMsgId = clientMsgId,
@@ -600,10 +605,10 @@ class MainActivity : AppCompatActivity() {
             if (!msg.encrypted) continue
             try {
                 val plain = CryptoHelper.decryptPayload(sharedKey, msg.ciphertext!!, roomId, "a")
-                val str = if (msg.isCompressed) MicroPacket.decompressText(plain) else plain.toString(Charsets.UTF_8)
-                val obj = JSONObject(str)
-                val sender = obj.getString("s")
-                val text = obj.getString("t")
+                val sLen = plain[0].toInt() and 0xFF
+                val sender = plain.copyOfRange(1, 1 + sLen).toString(Charsets.UTF_8)
+                val tSlice = plain.copyOfRange(1 + sLen, plain.size)
+                val text = if (msg.isCompressed) MicroPacket.decompressText(tSlice) else tSlice.toString(Charsets.UTF_8)
                 db.saveMessage(
                     ChatDb.ChatMessage("$roomId-$sender-${msg.clientMsgId}-${msg.seqId}", roomId, msg.clientMsgId, msg.seqId, sender, text, System.currentTimeMillis() + msg.seqId)
                 )

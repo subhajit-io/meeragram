@@ -321,6 +321,20 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/msgBudgetLabel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#FFFFFF"
+            android:gravity="end"
+            android:paddingLeft="14dp"
+            android:paddingTop="3dp"
+            android:paddingRight="14dp"
+            android:paddingBottom="1dp"
+            android:text="2800 left • 1-SMS: 112 left"
+            android:textColor="#64748B"
+            android:textSize="11sp" />
+
         <LinearLayout
             android:id="@+id/composerBar"
             android:layout_width="match_parent"

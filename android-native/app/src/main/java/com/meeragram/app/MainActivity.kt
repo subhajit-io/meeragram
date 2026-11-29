@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scrollDownBtn: TextView
     private lateinit var replyBar: LinearLayout
     private lateinit var replyPreview: TextView
+    private lateinit var msgBudgetLabel: TextView
     private var replyingSnippet: String? = null
 
     private var unlockedPrivPkcs8 = ""
@@ -208,6 +209,8 @@ class MainActivity : AppCompatActivity() {
         scrollDownBtn = findViewById(R.id.scrollDownBtn)
         replyBar = findViewById(R.id.replyBar)
         replyPreview = findViewById(R.id.replyPreview)
+        msgBudgetLabel = findViewById(R.id.msgBudgetLabel)
+        msgBudgetLabel.setOnClickListener { showSecretCodeSendDialog() }
         scrollDownBtn.background = pillDrawable("#FFFFFF", 100f, elevated = true)
         scrollDownBtn.setOnClickListener {
             val cnt = msgAdapter.itemCount
@@ -264,6 +267,10 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.syncBtn).setOnClickListener { burstSync() }
         sendBtn.setOnClickListener { sendMessage() }
+        sendBtn.setOnLongClickListener {
+            showSecretCodeSendDialog()
+            true
+        }
         findViewById<View>(R.id.starBtn).setOnClickListener { showStarredMessagesDialog() }
         findViewById<View>(R.id.clearChatBtn).setOnClickListener { showChatOptionsDialog() }
         findViewById<View>(R.id.micBtn).setOnClickListener {
@@ -282,7 +289,9 @@ class MainActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                if (currentRoomId.isNotEmpty()) db.saveDraft(currentRoomId, s?.toString() ?: "")
+                val txt = s?.toString() ?: ""
+                if (currentRoomId.isNotEmpty()) db.saveDraft(currentRoomId, txt)
+                updateMsgBudget(txt)
             }
         })
         searchInput.addTextChangedListener(object : TextWatcher {
@@ -493,6 +502,7 @@ class MainActivity : AppCompatActivity() {
         chatsTitle.setTextColor(Color.parseColor(t.text))
         chatHeader.setBackgroundColor(Color.parseColor(t.surface))
         composerBar.setBackgroundColor(Color.parseColor(t.surface))
+        msgBudgetLabel.setBackgroundColor(Color.parseColor(t.surface))
         replyBar.setBackgroundColor(Color.parseColor(t.bg))
         replyPreview.setTextColor(Color.parseColor(t.subtext))
 
@@ -520,7 +530,24 @@ class MainActivity : AppCompatActivity() {
         scrollDownBtn.setTextColor(Color.parseColor(t.text))
 
         renderContacts()
+        updateMsgBudget(msgInput.text?.toString() ?: "")
         if (currentRoomId.isNotEmpty()) renderMessages()
+    }
+
+    private fun updateMsgBudget(text: String) {
+        val maxNormal = 2800
+        val normalLeft = (maxNormal - text.length).coerceAtLeast(0)
+        val senderLen = myUserId.ifEmpty { "000000" }.toByteArray(Charsets.UTF_8).size
+        val smsChars = SecretCode.estimateEncodedLength(text, senderLen)
+        val smsLeft = 160 - smsChars
+        val smsPart = if (smsLeft >= 0) "$smsLeft left (1 SMS)" else "${(smsChars + 159) / 160} SMS ($smsChars chars)"
+        msgBudgetLabel.text = "$normalLeft left • Secret/SMS: $smsPart"
+        val colorHex = when {
+            normalLeft <= 100 -> "#EF4444"
+            smsLeft < 0 -> "#F59E0B"
+            else -> currentTheme.subtext
+        }
+        msgBudgetLabel.setTextColor(Color.parseColor(colorHex))
     }
 
     private fun avatarColor(name: String): String {
@@ -566,6 +593,7 @@ class MainActivity : AppCompatActivity() {
         e2eeBtn.text = "🔒"
         msgInput.setText(db.getDraft(c.roomId))
         msgInput.setSelection(msgInput.text.length)
+        updateMsgBudget(msgInput.text.toString())
 
         contactsScreen.visibility = View.GONE
         chatScreen.visibility = View.VISIBLE
@@ -772,11 +800,15 @@ class MainActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("Chat Options")
             .setItems(arrayOf(
+                "Send as Secret Code / SMS (MG1:)",
+                "Decode Secret Code (MG1:)",
                 "Disappearing Messages: $ttlLabel",
                 "Clear Chat History"
             )) { _, which ->
                 when (which) {
-                    0 -> {
+                    0 -> showSecretCodeSendDialog()
+                    1 -> showSecretCodeDecodeDialog()
+                    2 -> {
                         val labels = arrayOf("Off", "24 Hours", "7 Days")
                         val values = longArrayOf(0L, 86_400L, 604_800L)
                         AlertDialog.Builder(this)
@@ -788,7 +820,7 @@ class MainActivity : AppCompatActivity() {
                             }
                             .show()
                     }
-                    1 -> {
+                    3 -> {
                         AlertDialog.Builder(this)
                             .setTitle("Clear Chat?")
                             .setMessage("Delete all local messages in this chat?")
@@ -802,6 +834,95 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSecretCodeSendDialog() {
+        if (currentRoomId.isEmpty() || currentPeerPubKey.isEmpty()) return
+        val rawText = msgInput.text.toString().trim()
+        if (rawText.isEmpty()) {
+            netLabel.text = "Type a message first to encode as MG1:"
+            return
+        }
+        val sharedKey = getSharedKey(currentRoomId, currentPeerPubKey) ?: return
+        val code = try {
+            SecretCode.encodeMessage(sharedKey, currentRoomId, myUserId, rawText)
+        } catch (_: Exception) {
+            netLabel.text = "Could not encode message"
+            return
+        }
+        val smsCount = (code.length + 159) / 160
+        AlertDialog.Builder(this)
+            .setTitle("Secret Code (${code.length}/160 chars • $smsCount SMS)")
+            .setMessage(code)
+            .setPositiveButton("Send via SMS") { _, _ ->
+                val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).apply {
+                    putExtra("sms_body", code)
+                }
+                try {
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("MG1 Secret Code", code))
+                    netLabel.text = "No SMS app found — code copied"
+                }
+            }
+            .setNeutralButton("Copy Code") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("MG1 Secret Code", code))
+                netLabel.text = "Secret code copied"
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSecretCodeDecodeDialog() {
+        if (currentRoomId.isEmpty() || currentPeerPubKey.isEmpty()) return
+        val et = EditText(this).apply { hint = "Paste MG1:... secret code here" }
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()?.trim() ?: ""
+        if (clip.startsWith("MG1:")) et.setText(clip)
+
+        AlertDialog.Builder(this)
+            .setTitle("Decode Secret Code")
+            .setView(et)
+            .setPositiveButton("Decode") { _, _ ->
+                val raw = et.text.toString().trim()
+                val sharedKey = getSharedKey(currentRoomId, currentPeerPubKey) ?: return@setPositiveButton
+                try {
+                    val decoded = SecretCode.decodeMessage(sharedKey, currentRoomId, raw)
+                    AlertDialog.Builder(this)
+                        .setTitle("From @${decoded.sender}")
+                        .setMessage(decoded.text)
+                        .setPositiveButton("Save to Chat") { _, _ ->
+                            val cid = rng.nextInt().toLong() and 0xFFFFFFFFL
+                            db.saveMessage(
+                                ChatDb.ChatMessage(
+                                    "$currentRoomId-sms-$cid",
+                                    currentRoomId,
+                                    cid,
+                                    0,
+                                    decoded.sender,
+                                    decoded.text,
+                                    System.currentTimeMillis()
+                                )
+                            )
+                            renderMessages()
+                        }
+                        .setNeutralButton("Copy") { _, _ ->
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("message", decoded.text))
+                        }
+                        .setNegativeButton("Close", null)
+                        .show()
+                } catch (_: Exception) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Decode Failed")
+                        .setMessage("Could not verify or decrypt this MG1 code for this chat.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 

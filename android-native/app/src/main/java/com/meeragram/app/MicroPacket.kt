@@ -3,6 +3,8 @@ package com.meeragram.app
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 object MicroPacket {
     const val VERSION = 2
@@ -217,5 +219,53 @@ object MicroPacket {
             frames.add(decodeFrame(slice))
         }
         return SyncResponse(latestSeq, frames)
+    }
+
+    /**
+     * Super-Low mode binary compression: runs dictionary compression, then raw DEFLATE,
+     * picking whichever is smallest (0xFF prefix marks DEFLATE-wrapped payload).
+     */
+    fun compressMax(text: String): Pair<Boolean, ByteArray> {
+        val raw = text.toByteArray(Charsets.UTF_8)
+        val dict = compressText(text)
+        val bestBase = if (dict.size < raw.size) dict else raw
+        val deflater = Deflater(Deflater.BEST_COMPRESSION, true)
+        val deflated = try {
+            deflater.setInput(raw)
+            deflater.finish()
+            val out = ByteArrayOutputStream(raw.size)
+            out.write(0xFF)
+            val buf = ByteArray(256)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+        val smallest = listOf(raw, dict, deflated).minByOrNull { it.size }!!
+        return Pair(smallest !== raw, smallest)
+    }
+
+    fun decompressSmart(bytes: ByteArray): String {
+        if (bytes.isNotEmpty() && (bytes[0].toInt() and 0xFF) == 0xFF) {
+            val inflater = Inflater(true)
+            return try {
+                inflater.setInput(bytes, 1, bytes.size - 1)
+                val out = ByteArrayOutputStream(bytes.size * 2)
+                val buf = ByteArray(256)
+                while (!inflater.finished()) {
+                    val n = inflater.inflate(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                }
+                out.toString(Charsets.UTF_8.name())
+            } finally {
+                inflater.end()
+            }
+        }
+        return decompressText(bytes)
     }
 }

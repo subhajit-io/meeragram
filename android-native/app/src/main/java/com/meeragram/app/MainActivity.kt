@@ -182,6 +182,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var inboxStopped = false
     @Volatile private var activeConnMode = ConnMode.NORMAL
     @Volatile private var autoLinkMode = ConnMode.NORMAL
+    @Volatile private var isNetworkOffline = false
     @Volatile private var consecutiveSyncFails = 0
     private var connPolicy = ConnPolicy.AUTO
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -568,10 +569,11 @@ class MainActivity : AppCompatActivity() {
         val smsChars = SecretCode.estimateEncodedLength(text, senderLen)
         val smsLeft = 160 - smsChars
         val smsPart = if (smsLeft >= 0) "$smsLeft left (1 SMS)" else "${(smsChars + 159) / 160} SMS ($smsChars chars)"
-        msgBudgetLabel.text = when (activeConnMode) {
-            ConnMode.SUPER_LOW -> "Super Low • 1-SMS: $smsPart (tap for MG1)"
-            ConnMode.LOW -> "Low Data • $normalLeft left • 1-SMS: $smsPart"
-            ConnMode.NORMAL -> "$normalLeft left • Secret/SMS: $smsPart"
+        msgBudgetLabel.text = when {
+            simOffline || isNetworkOffline -> "Offline • 1-SMS: $smsPart (tap for Offline SMS / MG1)"
+            activeConnMode == ConnMode.SUPER_LOW -> "Super Low (Max Binary) • $normalLeft left • 1-SMS: $smsPart"
+            activeConnMode == ConnMode.LOW -> "Low Data (Compressed) • $normalLeft left • 1-SMS: $smsPart"
+            else -> "$normalLeft left • Secret/SMS: $smsPart"
         }
         val colorHex = when {
             normalLeft <= 100 -> "#EF4444"
@@ -609,18 +611,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun evaluateCapabilities(caps: NetworkCapabilities?): ConnMode {
-        if (simOffline || caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-            return ConnMode.SUPER_LOW
-        }
-        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.linkDownstreamBandwidthKbps >= 1500) {
+        val offline = simOffline || caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        isNetworkOffline = offline
+        if (offline) return ConnMode.SUPER_LOW
+        if (caps!!.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.linkDownstreamBandwidthKbps >= 1500) {
             return ConnMode.NORMAL
+        }
+        if (caps.linkDownstreamBandwidthKbps in 1..349) {
+            return ConnMode.SUPER_LOW
         }
         return ConnMode.LOW
     }
 
     private fun recomputeConnMode(restartStreams: Boolean = true) {
         val next = when (connPolicy) {
-            ConnPolicy.AUTO -> if (simOffline) ConnMode.SUPER_LOW else autoLinkMode
+            ConnPolicy.AUTO -> if (simOffline || isNetworkOffline) ConnMode.SUPER_LOW else autoLinkMode
             ConnPolicy.NORMAL -> ConnMode.NORMAL
             ConnPolicy.LOW -> ConnMode.LOW
             ConnPolicy.SUPER_LOW -> ConnMode.SUPER_LOW
@@ -628,8 +633,13 @@ class MainActivity : AppCompatActivity() {
         val changed = next != activeConnMode
         activeConnMode = next
         val prefix = if (connPolicy == ConnPolicy.AUTO) "Auto" else "Manual"
-        netLabel.text = "$prefix • ${next.label} ▾"
-        netLabel.setTextColor(Color.parseColor(next.colorHex))
+        if (simOffline || isNetworkOffline) {
+            netLabel.text = "Offline • Use SMS/MG1 ▾"
+            netLabel.setTextColor(Color.parseColor("#EF4444"))
+        } else {
+            netLabel.text = "$prefix • ${next.label} ▾"
+            netLabel.setTextColor(Color.parseColor(next.colorHex))
+        }
         updateMsgBudget(msgInput.text?.toString() ?: "")
 
         if (restartStreams && changed) {
@@ -1184,14 +1194,20 @@ class MainActivity : AppCompatActivity() {
         msgInput.setText("")
         db.saveDraft(roomId, "")
 
+        val isOfflineNow = simOffline || isNetworkOffline
         ioExec.execute {
             try {
                 val sharedKey = getSharedKey(roomId, peerPub) ?: return@execute
                 val sBytes = myUserId.toByteArray(Charsets.UTF_8)
                 val rawUtf8 = text.toByteArray(Charsets.UTF_8)
-                val compressed = MicroPacket.compressText(text)
-                val isCompressed = compressed.size < rawUtf8.size
-                val tBytes = if (isCompressed) compressed else rawUtf8
+                val (isCompressed, tBytes) = when (activeConnMode) {
+                    ConnMode.NORMAL -> Pair(false, rawUtf8)
+                    ConnMode.LOW -> {
+                        val compressed = MicroPacket.compressText(text)
+                        if (compressed.size < rawUtf8.size) Pair(true, compressed) else Pair(false, rawUtf8)
+                    }
+                    ConnMode.SUPER_LOW -> MicroPacket.compressMax(text)
+                }
                 val plain = ByteArray(1 + sBytes.size + tBytes.size).apply {
                     this[0] = (sBytes.size and 0xFF).toByte()
                     System.arraycopy(sBytes, 0, this, 1, sBytes.size)
@@ -1207,7 +1223,29 @@ class MainActivity : AppCompatActivity() {
                 db.saveMessage(
                     ChatDb.ChatMessage("$roomId-$myUserId-$clientMsgId", roomId, clientMsgId, 0, myUserId, text, System.currentTimeMillis())
                 )
-                runOnUiThread { renderMessages() }
+                runOnUiThread {
+                    renderMessages()
+                    if (isOfflineNow) {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setTitle("Offline — Queued in Outbox")
+                            .setMessage("Your message will auto-send when internet returns.\n\nNeed to send it right now via an offline SMS app?")
+                            .setPositiveButton("Send via Offline SMS (MG1:)") { _, _ ->
+                                val code = SecretCode.encodeMessage(sharedKey, roomId, myUserId, text)
+                                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).apply {
+                                    putExtra("sms_body", code)
+                                }
+                                try {
+                                    startActivity(smsIntent)
+                                } catch (_: Exception) {
+                                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                    cm.setPrimaryClip(android.content.ClipData.newPlainText("MG1 Secret Code", code))
+                                    netLabel.text = "No SMS app — MG1 code copied"
+                                }
+                            }
+                            .setNegativeButton("Keep Queued", null)
+                            .show()
+                    }
+                }
                 burstSync()
             } catch (_: Exception) {
                 runOnUiThread { netLabel.text = "Message too long" }
@@ -1232,7 +1270,7 @@ class MainActivity : AppCompatActivity() {
                 val sLen = plain[0].toInt() and 0xFF
                 val sender = plain.copyOfRange(1, 1 + sLen).toString(Charsets.UTF_8)
                 val tSlice = plain.copyOfRange(1 + sLen, plain.size)
-                val text = if (msg.isCompressed) MicroPacket.decompressText(tSlice) else tSlice.toString(Charsets.UTF_8)
+                val text = if (msg.isCompressed) MicroPacket.decompressSmart(tSlice) else tSlice.toString(Charsets.UTF_8)
                 val contact = db.getContacts(includeBlocked = true).find { it.roomId == roomId }
                 if (contact?.blocked == true) continue
                 db.saveMessage(

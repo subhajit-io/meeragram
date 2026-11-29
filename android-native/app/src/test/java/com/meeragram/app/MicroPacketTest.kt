@@ -48,4 +48,13 @@ class MicroPacketTest {
         assertEquals("abc123", out.sender)
         assertEquals(msg, out.text)
     }
+
+    @Test
+    fun superLowDeflateCompressionRoundTrip() {
+        val longText = "network problem hai bhai please explain the formula again ".repeat(6)
+        val (isComp, packed) = MicroPacket.compressMax(longText)
+        assertTrue(isComp)
+        assertTrue(packed.size < longText.toByteArray(Charsets.UTF_8).size / 2)
+        assertEquals(longText, MicroPacket.decompressSmart(packed))
+    }
 }

@@ -80,20 +80,23 @@ class MainActivity : AppCompatActivity() {
         val stroke: String,
         val bubbleOther: String,
         val bubbleMine: String,
+        val accent: String,
+        val accentWarm: String,
         val lightBars: Boolean
     )
 
+    // Two-color system: Deep Pine Teal (#0F766E) + Warm Amber (#D97706 / #F59E0B) on 60-30-10 neutrals
     private val themeLight = ThemePalette(
-        "light", "Light", "#EEF2F7", "#F5F7FA", "#FFFFFF", "#E2E8F0",
-        "#0F172A", "#64748B", "#E2E8F0", "#FFFFFF", "#0A84FF", true
+        "light", "Light", "#F7F6F2", "#F7F6F2", "#FFFFFF", "#ECEAE4",
+        "#14171A", "#646A73", "#E2DFD7", "#FFFFFF", "#0F766E", "#0F766E", "#D97706", true
     )
     private val themeDark = ThemePalette(
-        "dark", "Dark", "#0F172A", "#0B1120", "#1E293B", "#334155",
-        "#F8FAFC", "#94A3B8", "#334155", "#1E293B", "#0A84FF", false
+        "dark", "Dark", "#111315", "#111315", "#181B1F", "#23272D",
+        "#F1F3F5", "#8E95A0", "#2B3038", "#181B1F", "#0F766E", "#14B8A6", "#F59E0B", false
     )
     private val themeAmoled = ThemePalette(
-        "amoled", "AMOLED", "#000000", "#000000", "#0B0F17", "#18181B",
-        "#FFFFFF", "#A1A1AA", "#27272A", "#141417", "#0A84FF", false
+        "amoled", "AMOLED", "#000000", "#000000", "#0E1013", "#181B20",
+        "#F5F7FA", "#8E95A0", "#22262E", "#12151A", "#0F766E", "#14B8A6", "#F59E0B", false
     )
     private var currentTheme = themeLight
 
@@ -115,11 +118,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chatAvatar: TextView
     private lateinit var chatTitle: TextView
     private lateinit var netLabel: TextView
-    private lateinit var e2eeBtn: TextView
+    private lateinit var e2eeBtn: ImageView
     private lateinit var msgInput: EditText
     private lateinit var chatRecycler: RecyclerView
     private lateinit var chatEmpty: TextView
-    private lateinit var scrollDownBtn: TextView
+    private lateinit var scrollDownBtn: ImageView
     private lateinit var replyBar: LinearLayout
     private lateinit var replyPreview: TextView
     private lateinit var msgBudgetLabel: TextView
@@ -247,14 +250,14 @@ class MainActivity : AppCompatActivity() {
         })
         homeStatusLabel.setOnClickListener { shareMyId() }
 
-        val addContactBtn = findViewById<TextView>(R.id.addContactBtn)
-        val settingsBtn = findViewById<TextView>(R.id.settingsBtn)
-        val sendBtn = findViewById<TextView>(R.id.sendBtn)
+        val addContactBtn = findViewById<ImageView>(R.id.addContactBtn)
+        val settingsBtn = findViewById<ImageView>(R.id.settingsBtn)
+        val sendBtn = findViewById<ImageView>(R.id.sendBtn)
         addContactBtn.background = pillDrawable("#FFFFFF", 100f, elevated = true)
         settingsBtn.background = pillDrawable("#FFFFFF", 100f, elevated = true)
-        searchInput.background = pillDrawable("#FFFFFF", 48f, elevated = true)
-        msgInput.background = pillDrawable("#EEF2F7", 48f)
-        sendBtn.background = pillDrawable("#0A84FF", 100f)
+        searchInput.background = pillDrawable("#FFFFFF", 36f, elevated = true)
+        msgInput.background = pillDrawable("#F7F6F2", 56f)
+        sendBtn.background = pillDrawable("#0F766E", 100f)
 
         val prefs = getSharedPreferences("meeragram_prefs", MODE_PRIVATE)
         relayUrl = prefs.getString("relay_url", "http://10.0.2.2:3777") ?: "http://10.0.2.2:3777"
@@ -426,7 +429,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(if (existing == null) "Generate ID & Enter" else "Unlock", null)
 
         if (existing != null && BiometricHelper.isAvailable(this) && BiometricHelper.isEnrolled(this)) {
-            dlgBuilder.setNeutralButton("👆 Biometric", null)
+            dlgBuilder.setNeutralButton("Biometric Unlock", null)
         }
         val dlg = dlgBuilder.create()
 
@@ -534,28 +537,41 @@ class MainActivity : AppCompatActivity() {
         replyBar.setBackgroundColor(Color.parseColor(t.bg))
         replyPreview.setTextColor(Color.parseColor(t.subtext))
 
-        val addContactBtn = findViewById<TextView>(R.id.addContactBtn)
-        val settingsBtn = findViewById<TextView>(R.id.settingsBtn)
+        val addContactBtn = findViewById<ImageView>(R.id.addContactBtn)
+        val settingsBtn = findViewById<ImageView>(R.id.settingsBtn)
         addContactBtn.background = pillDrawable(t.surface, 100f, elevated = true)
-        addContactBtn.setTextColor(Color.parseColor(t.text))
+        addContactBtn.setColorFilter(Color.parseColor(t.text))
         settingsBtn.background = pillDrawable(t.surface, 100f, elevated = true)
-        settingsBtn.setTextColor(Color.parseColor(t.text))
+        settingsBtn.setColorFilter(Color.parseColor(t.text))
 
-        searchInput.background = pillDrawable(t.surface, 48f, elevated = true)
+        searchInput.background = pillDrawable(t.surface, 36f, elevated = true)
         searchInput.setTextColor(Color.parseColor(t.text))
         searchInput.setHintTextColor(Color.parseColor(t.subtext))
+        searchInput.compoundDrawablesRelative.firstOrNull()?.setTint(Color.parseColor(t.subtext))
 
-        msgInput.background = pillDrawable(t.bg, 48f)
+        msgInput.background = pillDrawable(t.bg, 56f, elevated = true)
         msgInput.setTextColor(Color.parseColor(t.text))
         msgInput.setHintTextColor(Color.parseColor(t.subtext))
 
-        tabBar.background = pillDrawable(t.surfaceAlt, 44f)
+        findViewById<ImageView>(R.id.backBtn).setColorFilter(Color.parseColor(t.accent))
+        e2eeBtn.setColorFilter(Color.parseColor(t.accent))
+        findViewById<ImageView>(R.id.starBtn).setColorFilter(Color.parseColor(t.accentWarm))
+        findViewById<ImageView>(R.id.clearChatBtn).setColorFilter(Color.parseColor(t.subtext))
+        findViewById<ImageView>(R.id.syncBtn).setColorFilter(Color.parseColor(t.accent))
+        findViewById<ImageView>(R.id.micBtn).setColorFilter(Color.parseColor(t.subtext))
+        findViewById<ImageView>(R.id.replyCancelBtn).setColorFilter(Color.parseColor(t.subtext))
+        findViewById<ImageView>(R.id.sendBtn).apply {
+            background = pillDrawable(t.accent, 100f)
+            setColorFilter(Color.WHITE)
+        }
+
+        tabBar.background = pillDrawable(t.surfaceAlt, 32f)
         homeStatusLabel.setTextColor(Color.parseColor(t.subtext))
         contactsEmpty.setTextColor(Color.parseColor(t.subtext))
         chatTitle.setTextColor(Color.parseColor(t.text))
         chatEmpty.setTextColor(Color.parseColor(t.subtext))
         scrollDownBtn.background = pillDrawable(t.surface, 100f, elevated = true)
-        scrollDownBtn.setTextColor(Color.parseColor(t.text))
+        scrollDownBtn.setColorFilter(Color.parseColor(t.text))
 
         renderContacts()
         updateMsgBudget(msgInput.text?.toString() ?: "")
@@ -689,7 +705,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun avatarColor(name: String): String {
-        val palette = arrayOf("#E11D48", "#3B82F6", "#10B981", "#8B5CF6", "#F59E0B", "#06B6D4")
+        val palette = arrayOf("#0F766E", "#115E59", "#334155", "#B45309", "#1E3A5F", "#475569")
         return palette[(name.hashCode() and 0x7FFFFFFF) % palette.size]
     }
 
@@ -728,7 +744,6 @@ class MainActivity : AppCompatActivity() {
         chatTitle.text = "@${c.name}"
         chatAvatar.text = c.name.take(1).uppercase(Locale.getDefault())
         chatAvatar.background = pillDrawable(avatarColor(c.name), 100f)
-        e2eeBtn.text = "🔒"
         msgInput.setText(db.getDraft(c.roomId))
         msgInput.setSelection(msgInput.text.length)
         updateMsgBudget(msgInput.text.toString())
@@ -777,7 +792,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
         }
         val scanQrBtn = Button(this).apply {
-            text = "📷 Scan QR"
+            text = "Scan QR Code"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val myQrBtn = Button(this).apply {
@@ -1106,7 +1121,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(connBtn)
         if (BiometricHelper.isAvailable(this) && unlockedPrivPkcs8.isNotEmpty()) {
             val bioBtn = Button(this).apply {
-                text = if (BiometricHelper.isEnrolled(this@MainActivity)) "👆 Re-bind Biometric Unlock" else "👆 Enable Biometric Unlock"
+                text = if (BiometricHelper.isEnrolled(this@MainActivity)) "Re-bind Biometric Unlock" else "Enable Biometric Unlock"
                 setOnClickListener {
                     BiometricHelper.enroll(
                         this@MainActivity,
@@ -1153,7 +1168,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 startInboxLoop()
             }
-            .setNeutralButton("🔒 Lock App") { _, _ ->
+            .setNeutralButton("Lock App") { _, _ ->
                 myPrivateKey = null
                 sharedKeyCache.clear()
                 sseStopped = true
@@ -1407,7 +1422,7 @@ class MainActivity : AppCompatActivity() {
             holder.rowRoot.elevation = if (selected) 6f else 0f
             holder.avatar.text = c.name.take(1).uppercase(Locale.getDefault())
             holder.avatar.background = pillDrawable(avatarColor(c.name), 100f)
-            holder.name.text = if (c.muted) "${c.name} 🔕" else c.name
+            holder.name.text = if (c.muted) "${c.name} (Muted)" else c.name
             holder.name.setTextColor(Color.parseColor(t.text))
             holder.sub.setTextColor(Color.parseColor(t.subtext))
             holder.time.setTextColor(Color.parseColor(t.subtext))
@@ -1423,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
             if (c.unreadCount > 0) {
                 holder.badge.visibility = View.VISIBLE
                 holder.badge.text = if (c.unreadCount > 99) "99+" else c.unreadCount.toString()
-                holder.badge.background = pillDrawable("#EF4444", 36f)
+                holder.badge.background = pillDrawable(t.accent, 36f)
             } else {
                 holder.badge.visibility = View.GONE
             }
@@ -1520,22 +1535,23 @@ class MainActivity : AppCompatActivity() {
             val timeStr = timeFmt.format(Date(m.ts))
             holder.body.text = m.text
             holder.body.setTextColor(Color.parseColor(if (mine) "#FFFFFF" else t.text))
-            val receipt = if (pendingIds.contains(m.clientMsgId)) "🕒" else "✓"
-            val starTag = if (m.starred) "★ " else ""
+            val receipt = if (pendingIds.contains(m.clientMsgId)) "..." else "✓"
+            val starTag = if (m.starred) "Starred • " else ""
             holder.meta.text = if (mine) "$starTag$timeStr  $receipt" else "$starTag$timeStr"
-            holder.meta.setTextColor(Color.parseColor(if (mine) "#DBEAFE" else t.subtext))
+            holder.meta.setTextColor(Color.parseColor(if (mine) "#CCFBF1" else t.subtext))
             (holder.bubble.layoutParams as LinearLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
             holder.bubble.background = GradientDrawable().apply {
                 cornerRadii = if (mine) {
-                    floatArrayOf(42f, 42f, 42f, 42f, 12f, 12f, 42f, 42f)
+                    floatArrayOf(46f, 46f, 46f, 46f, 12f, 12f, 46f, 46f)
                 } else {
-                    floatArrayOf(42f, 42f, 42f, 42f, 42f, 42f, 12f, 12f)
+                    floatArrayOf(46f, 46f, 46f, 46f, 46f, 46f, 12f, 12f)
                 }
                 setColor(Color.parseColor(if (mine) t.bubbleMine else t.bubbleOther))
+                if (!mine) setStroke(1, Color.parseColor(t.stroke))
             }
             holder.bubble.setOnLongClickListener {
                 val ctx = holder.root.context
-                val starOpt = if (m.starred) "☆ Unstar Message" else "★ Star Message"
+                val starOpt = if (m.starred) "Unstar Message" else "Star Message"
                 AlertDialog.Builder(ctx)
                     .setItems(arrayOf("Reply", "Copy", starOpt, "Delete")) { _, which ->
                         when (which) {

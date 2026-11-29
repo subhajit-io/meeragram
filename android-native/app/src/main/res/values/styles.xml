@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Meeragram" parent="Theme.AppCompat.Light.NoActionBar">
-        <item name="android:statusBarColor">#EEF2F7</item>
-        <item name="android:navigationBarColor">#F5F7FA</item>
-        <item name="android:windowBackground">#EEF2F7</item>
+        <item name="android:statusBarColor">#F7F6F2</item>
+        <item name="android:navigationBarColor">#F7F6F2</item>
+        <item name="android:windowBackground">#F7F6F2</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
 </resources>

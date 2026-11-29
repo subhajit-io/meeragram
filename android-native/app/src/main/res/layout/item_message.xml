@@ -29,21 +29,20 @@
         android:id="@+id/msgBubble"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:elevation="1dp"
-        android:maxWidth="295dp"
+        android:maxWidth="292dp"
         android:minWidth="80dp"
         android:orientation="vertical"
         android:paddingLeft="14dp"
-        android:paddingTop="9dp"
+        android:paddingTop="10dp"
         android:paddingRight="14dp"
-        android:paddingBottom="7dp">
+        android:paddingBottom="8dp">
 
         <TextView
             android:id="@+id/msgBody"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:lineSpacingExtra="2dp"
-            android:textColor="#0F172A"
+            android:lineSpacingExtra="3dp"
+            android:textColor="#14171A"
             android:textSize="15sp" />
 
         <TextView

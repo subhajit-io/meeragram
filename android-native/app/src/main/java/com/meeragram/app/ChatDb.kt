@@ -213,29 +213,54 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
         return list
     }
 
-    fun saveMessage(msg: ChatMessage) {
+    fun saveMessage(msg: ChatMessage): Boolean {
+        val canonicalKey = "${msg.roomId}-${msg.sender}-${msg.clientMsgId}"
         var keepStarred = msg.starred
-        if (!keepStarred) {
-            readableDatabase.rawQuery(
-                "SELECT starred FROM messages WHERE local_key = ?",
-                arrayOf(msg.localKey)
-            ).use { c ->
-                if (c.moveToFirst() && c.getInt(0) == 1) keepStarred = true
+        var keepTs = msg.ts
+        var keepSeq = msg.seqId
+        var existed = false
+        readableDatabase.rawQuery(
+            "SELECT local_key, starred, ts, seq_id FROM messages WHERE local_key = ? OR (room_id = ? AND sender = ? AND client_msg_id = ?)",
+            arrayOf(canonicalKey, msg.roomId, msg.sender, msg.clientMsgId.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                existed = true
+                if (c.getInt(1) == 1) keepStarred = true
+                keepTs = minOf(keepTs, c.getLong(2))
+                keepSeq = maxOf(keepSeq, c.getInt(3))
             }
         }
+        if (existed) {
+            writableDatabase.delete(
+                "messages",
+                "room_id = ? AND sender = ? AND client_msg_id = ? AND local_key != ?",
+                arrayOf(msg.roomId, msg.sender, msg.clientMsgId.toString(), canonicalKey)
+            )
+        }
         val cv = ContentValues().apply {
-            put("local_key", msg.localKey)
+            put("local_key", canonicalKey)
             put("room_id", msg.roomId)
             put("client_msg_id", msg.clientMsgId)
-            put("seq_id", msg.seqId)
+            put("seq_id", keepSeq)
             put("sender", msg.sender)
             put("text", msg.text)
-            put("ts", msg.ts)
+            put("ts", keepTs)
             put("starred", if (keepStarred) 1 else 0)
         }
         writableDatabase.insertWithOnConflict("messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         writableDatabase.execSQL(
             "DELETE FROM messages WHERE local_key NOT IN (SELECT local_key FROM messages ORDER BY ts DESC LIMIT 500)"
+        )
+        return !existed
+    }
+
+    fun deduplicateMessages() {
+        writableDatabase.execSQL(
+            """
+            DELETE FROM messages WHERE rowid NOT IN (
+                SELECT MAX(rowid) FROM messages GROUP BY room_id, sender, client_msg_id
+            )
+            """.trimIndent()
         )
     }
 

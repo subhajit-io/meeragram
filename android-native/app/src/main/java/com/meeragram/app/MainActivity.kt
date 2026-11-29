@@ -178,6 +178,7 @@ class MainActivity : AppCompatActivity() {
     private val inboxExec = Executors.newSingleThreadExecutor()
     private val rng = SecureRandom()
     private val syncing = AtomicBoolean(false)
+    @Volatile private var syncAgain = false
     private val sharedKeyCache = ConcurrentHashMap<String, SecretKey>()
 
     @Volatile private var simOffline = false
@@ -205,6 +206,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         db = ChatDb(this)
+        db.deduplicateMessages()
         db.purgeExpiredMessages()
         createNotificationChannel()
 
@@ -1270,7 +1272,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncRoomSync(roomId: String, peerPub: String, wakeupTo: String): Int {
         val outbox = db.getOutbox(roomId)
-        val reqBytes = MicroPacket.encodeSyncRequest(roomId, lastSeenSeq, outbox.map { it.frame })
+        val sinceSeq = if (roomId == currentRoomId) maxOf(lastSeenSeq, db.getMaxSeq(roomId)) else db.getMaxSeq(roomId)
+        val reqBytes = MicroPacket.encodeSyncRequest(roomId, sinceSeq, outbox.map { it.frame })
         val resBytes = RelayClient.postSync(relayUrl, reqBytes, if (outbox.isNotEmpty()) wakeupTo else "")
         val res = MicroPacket.decodeSyncResponse(resBytes)
         if (roomId == currentRoomId && res.latestSeq > lastSeenSeq) lastSeenSeq = res.latestSeq
@@ -1288,13 +1291,15 @@ class MainActivity : AppCompatActivity() {
                 val text = if (msg.isCompressed) MicroPacket.decompressSmart(tSlice) else tSlice.toString(Charsets.UTF_8)
                 val contact = db.getContacts(includeBlocked = true).find { it.roomId == roomId }
                 if (contact?.blocked == true) continue
-                db.saveMessage(
-                    ChatDb.ChatMessage("$roomId-$sender-${msg.clientMsgId}-${msg.seqId}", roomId, msg.clientMsgId, msg.seqId, sender, text, System.currentTimeMillis() + msg.seqId)
+                val isNew = db.saveMessage(
+                    ChatDb.ChatMessage("$roomId-$sender-${msg.clientMsgId}", roomId, msg.clientMsgId, msg.seqId, sender, text, System.currentTimeMillis() + msg.seqId)
                 )
-                count++
-                if ((chatScreen.visibility != View.VISIBLE || roomId != currentRoomId) && sender != myUserId && contact?.muted != true) {
-                    val label = contact?.name ?: "@$sender"
-                    showLocalNotification(label, text)
+                if (isNew && sender != myUserId) {
+                    count++
+                    if ((chatScreen.visibility != View.VISIBLE || roomId != currentRoomId) && contact?.muted != true) {
+                        val label = contact?.name ?: "@$sender"
+                        showLocalNotification(label, text)
+                    }
                 }
             } catch (_: Exception) {}
         }
@@ -1303,13 +1308,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun burstSync() {
         if (simOffline || currentRoomId.isEmpty() || currentPeerPubKey.isEmpty()) return
-        if (!syncing.compareAndSet(false, true)) return
-        val roomId = currentRoomId
-        val peerPub = currentPeerPubKey
-        val peer = currentPeerHandle
+        if (!syncing.compareAndSet(false, true)) {
+            syncAgain = true
+            return
+        }
         ioExec.execute {
             try {
-                syncRoomSync(roomId, peerPub, peer)
+                do {
+                    syncAgain = false
+                    val roomId = currentRoomId
+                    val peerPub = currentPeerPubKey
+                    val peer = currentPeerHandle
+                    if (roomId.isEmpty() || peerPub.isEmpty()) break
+                    syncRoomSync(roomId, peerPub, peer)
+                } while (syncAgain && !simOffline)
                 consecutiveSyncFails = 0
                 runOnUiThread {
                     if (connPolicy == ConnPolicy.AUTO) {
@@ -1372,9 +1384,12 @@ class MainActivity : AppCompatActivity() {
         if (handle.isEmpty()) return
         inboxExec.execute {
             inboxStopped = false
+            var backoffMs = 3000L
             while (!inboxStopped && !simOffline && activeConnMode == ConnMode.NORMAL) {
+                var hadError = false
                 val sseUrl = "${url.trimEnd('/')}/inbox-events?handle=${URLEncoder.encode(handle, "UTF-8")}"
                 RelayClient.streamSse(sseUrl, { inboxStopped || simOffline || activeConnMode != ConnMode.NORMAL }, { ev, _ ->
+                    backoffMs = 3000L
                     if (ev == "dm") {
                         for (c in db.getContacts()) {
                             if (c.roomId != currentRoomId && c.peerPubKey.isNotEmpty()) {
@@ -1384,9 +1399,12 @@ class MainActivity : AppCompatActivity() {
                         }
                         runOnUiThread { renderContacts() }
                     }
-                }, {
-                    try { Thread.sleep(5000) } catch (_: InterruptedException) {}
-                })
+                }, { hadError = true })
+                if (inboxStopped || simOffline || activeConnMode != ConnMode.NORMAL) break
+                if (hadError) {
+                    try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
+                    backoffMs = minOf(backoffMs * 2, 60000L)
+                }
             }
         }
     }

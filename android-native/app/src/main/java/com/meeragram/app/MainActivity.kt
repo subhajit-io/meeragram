@@ -10,6 +10,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -53,6 +56,17 @@ import javax.crypto.SecretKey
 class MainActivity : AppCompatActivity() {
 
     private enum class FilterTab { ALL, UNREAD, ENCRYPTED }
+    private enum class ConnMode(val label: String, val colorHex: String) {
+        NORMAL("Normal", "#22C55E"),
+        LOW("Low Data", "#F59E0B"),
+        SUPER_LOW("Super Low", "#EF4444")
+    }
+    private enum class ConnPolicy(val id: String, val label: String) {
+        AUTO("auto", "Auto (Smart)"),
+        NORMAL("normal", "1. Normal Mode"),
+        LOW("low", "2. Low Connectivity"),
+        SUPER_LOW("super_low", "3. Super Low Connectivity")
+    }
 
     private data class ThemePalette(
         val id: String,
@@ -166,6 +180,11 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var simOffline = false
     @Volatile private var sseStopped = false
     @Volatile private var inboxStopped = false
+    @Volatile private var activeConnMode = ConnMode.NORMAL
+    @Volatile private var autoLinkMode = ConnMode.NORMAL
+    @Volatile private var consecutiveSyncFails = 0
+    private var connPolicy = ConnPolicy.AUTO
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var activeFilter = FilterTab.ALL
     private var currentRoomId = ""
     private var currentPeerHandle = ""
@@ -238,11 +257,14 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("meeragram_prefs", MODE_PRIVATE)
         relayUrl = prefs.getString("relay_url", "http://10.0.2.2:3777") ?: "http://10.0.2.2:3777"
+        connPolicy = ConnPolicy.values().find { it.id == prefs.getString("conn_policy", "auto") } ?: ConnPolicy.AUTO
         currentTheme = when (prefs.getString("theme_mode", "light")) {
             "dark" -> themeDark
             "amoled" -> themeAmoled
             else -> themeLight
         }
+        netLabel.setOnClickListener { showConnModeDialog() }
+        registerNetworkMonitor()
         applyTheme()
 
         tabBar.background = pillDrawable("#E2E8F0", 44f)
@@ -348,6 +370,11 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         sseStopped = true
         inboxStopped = true
+        netCallback?.let { cb ->
+            try {
+                (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(cb)
+            } catch (_: Exception) {}
+        }
         ioExec.shutdownNow()
         sseExec.shutdownNow()
         inboxExec.shutdownNow()
@@ -541,13 +568,114 @@ class MainActivity : AppCompatActivity() {
         val smsChars = SecretCode.estimateEncodedLength(text, senderLen)
         val smsLeft = 160 - smsChars
         val smsPart = if (smsLeft >= 0) "$smsLeft left (1 SMS)" else "${(smsChars + 159) / 160} SMS ($smsChars chars)"
-        msgBudgetLabel.text = "$normalLeft left • Secret/SMS: $smsPart"
+        msgBudgetLabel.text = when (activeConnMode) {
+            ConnMode.SUPER_LOW -> "Super Low • 1-SMS: $smsPart (tap for MG1)"
+            ConnMode.LOW -> "Low Data • $normalLeft left • 1-SMS: $smsPart"
+            ConnMode.NORMAL -> "$normalLeft left • Secret/SMS: $smsPart"
+        }
         val colorHex = when {
             normalLeft <= 100 -> "#EF4444"
             smsLeft < 0 -> "#F59E0B"
             else -> currentTheme.subtext
         }
         msgBudgetLabel.setTextColor(Color.parseColor(colorHex))
+    }
+
+    private fun registerNetworkMonitor() {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        autoLinkMode = evaluateCapabilities(cm.getNetworkCapabilities(cm.activeNetwork))
+        recomputeConnMode(restartStreams = false)
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                consecutiveSyncFails = 0
+                autoLinkMode = evaluateCapabilities(cm.getNetworkCapabilities(network))
+                runOnUiThread { recomputeConnMode(restartStreams = true) }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                autoLinkMode = evaluateCapabilities(caps)
+                runOnUiThread { recomputeConnMode(restartStreams = true) }
+            }
+
+            override fun onLost(network: Network) {
+                autoLinkMode = evaluateCapabilities(cm.getNetworkCapabilities(cm.activeNetwork))
+                runOnUiThread { recomputeConnMode(restartStreams = true) }
+            }
+        }
+        netCallback = cb
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
+    private fun evaluateCapabilities(caps: NetworkCapabilities?): ConnMode {
+        if (simOffline || caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            return ConnMode.SUPER_LOW
+        }
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.linkDownstreamBandwidthKbps >= 1500) {
+            return ConnMode.NORMAL
+        }
+        return ConnMode.LOW
+    }
+
+    private fun recomputeConnMode(restartStreams: Boolean = true) {
+        val next = when (connPolicy) {
+            ConnPolicy.AUTO -> if (simOffline) ConnMode.SUPER_LOW else autoLinkMode
+            ConnPolicy.NORMAL -> ConnMode.NORMAL
+            ConnPolicy.LOW -> ConnMode.LOW
+            ConnPolicy.SUPER_LOW -> ConnMode.SUPER_LOW
+        }
+        val changed = next != activeConnMode
+        activeConnMode = next
+        val prefix = if (connPolicy == ConnPolicy.AUTO) "Auto" else "Manual"
+        netLabel.text = "$prefix • ${next.label} ▾"
+        netLabel.setTextColor(Color.parseColor(next.colorHex))
+        updateMsgBudget(msgInput.text?.toString() ?: "")
+
+        if (restartStreams && changed) {
+            when (next) {
+                ConnMode.NORMAL -> {
+                    startInboxLoop()
+                    if (currentRoomId.isNotEmpty() && chatScreen.visibility == View.VISIBLE) {
+                        startSseLoop()
+                        burstSync()
+                    }
+                }
+                ConnMode.LOW -> {
+                    inboxStopped = true
+                    if (currentRoomId.isNotEmpty() && chatScreen.visibility == View.VISIBLE) {
+                        startSseLoop()
+                    }
+                }
+                ConnMode.SUPER_LOW -> {
+                    sseStopped = true
+                    inboxStopped = true
+                }
+            }
+        }
+    }
+
+    private fun showConnModeDialog() {
+        val policies = ConnPolicy.values()
+        val labels = policies.map { p ->
+            val mark = if (p == connPolicy) "✓ " else ""
+            "$mark${p.label}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Connectivity Mode (Current: ${activeConnMode.label})")
+            .setItems(labels) { _, idx ->
+                connPolicy = policies[idx]
+                getSharedPreferences("meeragram_prefs", MODE_PRIVATE).edit()
+                    .putString("conn_policy", connPolicy.id)
+                    .apply()
+                if (connPolicy == ConnPolicy.AUTO) {
+                    val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    autoLinkMode = evaluateCapabilities(cm?.getNetworkCapabilities(cm.activeNetwork))
+                }
+                recomputeConnMode(restartStreams = true)
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun avatarColor(name: String): String {
@@ -961,6 +1089,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         layout.addView(themeBtn)
+        val connBtn = Button(this).apply {
+            text = "Connectivity: ${connPolicy.label}"
+            setOnClickListener { showConnModeDialog() }
+        }
+        layout.addView(connBtn)
         if (BiometricHelper.isAvailable(this) && unlockedPrivPkcs8.isNotEmpty()) {
             val bioBtn = Button(this).apply {
                 text = if (BiometricHelper.isEnrolled(this@MainActivity)) "👆 Re-bind Biometric Unlock" else "👆 Enable Biometric Unlock"
@@ -1001,6 +1134,7 @@ class MainActivity : AppCompatActivity() {
                 relayUrl = relayEt.text.toString().trim().trimEnd('/').ifEmpty { "http://10.0.2.2:3777" }
                 simOffline = offlineCb.isChecked
                 getSharedPreferences("meeragram_prefs", MODE_PRIVATE).edit().putString("relay_url", relayUrl).apply()
+                recomputeConnMode(restartStreams = true)
                 renderContacts()
                 ioExec.execute {
                     if (!simOffline) {
@@ -1123,9 +1257,25 @@ class MainActivity : AppCompatActivity() {
         ioExec.execute {
             try {
                 syncRoomSync(roomId, peerPub, peer)
-                runOnUiThread { netLabel.text = "Online"; renderMessages() }
+                consecutiveSyncFails = 0
+                runOnUiThread {
+                    if (connPolicy == ConnPolicy.AUTO) {
+                        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                        autoLinkMode = evaluateCapabilities(cm?.getNetworkCapabilities(cm.activeNetwork))
+                        recomputeConnMode(restartStreams = false)
+                    } else {
+                        recomputeConnMode(restartStreams = false)
+                    }
+                    renderMessages()
+                }
             } catch (_: Exception) {
-                runOnUiThread { netLabel.text = "Reconnecting…" }
+                consecutiveSyncFails++
+                if (connPolicy == ConnPolicy.AUTO) {
+                    autoLinkMode = if (consecutiveSyncFails >= 2) ConnMode.SUPER_LOW else ConnMode.LOW
+                }
+                runOnUiThread {
+                    recomputeConnMode(restartStreams = true)
+                }
             } finally {
                 syncing.set(false)
             }
@@ -1134,23 +1284,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun startSseLoop() {
         sseStopped = true
+        if (activeConnMode == ConnMode.SUPER_LOW) return
         val roomId = currentRoomId
         val url = relayUrl
         if (roomId.isEmpty()) return
         sseExec.execute {
             sseStopped = false
-            var backoffMs = 3000L
-            while (!sseStopped && !simOffline) {
+            val baseBackoff = if (activeConnMode == ConnMode.LOW) 12000L else 3000L
+            var backoffMs = baseBackoff
+            while (!sseStopped && !simOffline && activeConnMode != ConnMode.SUPER_LOW) {
                 var hadError = false
                 val sseUrl = "${url.trimEnd('/')}/events?roomId=${URLEncoder.encode(roomId, "UTF-8")}"
-                RelayClient.streamSse(sseUrl, { sseStopped || simOffline }, { ev, data ->
+                RelayClient.streamSse(sseUrl, { sseStopped || simOffline || activeConnMode == ConnMode.SUPER_LOW }, { ev, data ->
                     if (ev == "sync") {
-                        backoffMs = 3000L
+                        backoffMs = baseBackoff
                         val remoteSeq = data.toIntOrNull() ?: 0
                         if (remoteSeq > lastSeenSeq) burstSync()
                     }
                 }, { hadError = true })
-                if (sseStopped || simOffline) break
+                if (sseStopped || simOffline || activeConnMode == ConnMode.SUPER_LOW) break
                 if (hadError) {
                     try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
                     backoffMs = minOf(backoffMs * 2, 60000L)
@@ -1161,14 +1313,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun startInboxLoop() {
         inboxStopped = true
+        if (activeConnMode != ConnMode.NORMAL) return
         val handle = myUserId
         val url = relayUrl
         if (handle.isEmpty()) return
         inboxExec.execute {
             inboxStopped = false
-            while (!inboxStopped && !simOffline) {
+            while (!inboxStopped && !simOffline && activeConnMode == ConnMode.NORMAL) {
                 val sseUrl = "${url.trimEnd('/')}/inbox-events?handle=${URLEncoder.encode(handle, "UTF-8")}"
-                RelayClient.streamSse(sseUrl, { inboxStopped || simOffline }, { ev, _ ->
+                RelayClient.streamSse(sseUrl, { inboxStopped || simOffline || activeConnMode != ConnMode.NORMAL }, { ev, _ ->
                     if (ev == "dm") {
                         for (c in db.getContacts()) {
                             if (c.roomId != currentRoomId && c.peerPubKey.isNotEmpty()) {

@@ -1,12 +1,16 @@
 package com.meeragram.app
 
+import android.Manifest
 import android.app.AlertDialog
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
@@ -28,8 +32,12 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.PrivateKey
@@ -46,9 +54,41 @@ class MainActivity : AppCompatActivity() {
 
     private enum class FilterTab { ALL, UNREAD, ENCRYPTED }
 
+    private data class ThemePalette(
+        val id: String,
+        val label: String,
+        val bg: String,
+        val chatBg: String,
+        val surface: String,
+        val surfaceAlt: String,
+        val text: String,
+        val subtext: String,
+        val stroke: String,
+        val bubbleOther: String,
+        val bubbleMine: String,
+        val lightBars: Boolean
+    )
+
+    private val themeLight = ThemePalette(
+        "light", "Light", "#EEF2F7", "#F5F7FA", "#FFFFFF", "#E2E8F0",
+        "#0F172A", "#64748B", "#E2E8F0", "#FFFFFF", "#0A84FF", true
+    )
+    private val themeDark = ThemePalette(
+        "dark", "Dark", "#0F172A", "#0B1120", "#1E293B", "#334155",
+        "#F8FAFC", "#94A3B8", "#334155", "#1E293B", "#0A84FF", false
+    )
+    private val themeAmoled = ThemePalette(
+        "amoled", "AMOLED", "#000000", "#000000", "#0B0F17", "#18181B",
+        "#FFFFFF", "#A1A1AA", "#27272A", "#141417", "#0A84FF", false
+    )
+    private var currentTheme = themeLight
+
     private lateinit var db: ChatDb
     private lateinit var contactsScreen: LinearLayout
     private lateinit var chatScreen: LinearLayout
+    private lateinit var chatsTitle: TextView
+    private lateinit var chatHeader: LinearLayout
+    private lateinit var composerBar: LinearLayout
     private lateinit var tabBar: LinearLayout
     private lateinit var tabAll: TextView
     private lateinit var tabUnread: TextView
@@ -83,6 +123,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val qrScannerLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == RESULT_OK) {
+            val raw = res.data?.getStringExtra("qr_raw") ?: return@registerForActivityResult
+            handleScannedQr(raw)
+        }
+    }
+
+    private val cameraPermLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            qrScannerLauncher.launch(Intent(this, QrScannerActivity::class.java))
+        } else {
+            homeStatusLabel.text = "Camera permission needed to scan QR"
+        }
+    }
+
     private val contactsAdapter = ContactsAdapter()
     private val msgAdapter = MessageAdapter(
         onDeleteMessage = { localKey ->
@@ -93,6 +148,10 @@ class MainActivity : AppCompatActivity() {
             replyingSnippet = snippet.replace("\n", " ").take(60)
             replyPreview.text = "Replying to: $replyingSnippet"
             replyBar.visibility = View.VISIBLE
+        },
+        onToggleStar = { localKey, starred ->
+            db.setMessageStarred(localKey, starred)
+            renderMessages()
         }
     )
 
@@ -122,10 +181,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         db = ChatDb(this)
+        db.purgeExpiredMessages()
         createNotificationChannel()
 
         contactsScreen = findViewById(R.id.contactsScreen)
         chatScreen = findViewById(R.id.chatScreen)
+        chatsTitle = findViewById(R.id.chatsTitle)
+        chatHeader = findViewById(R.id.chatHeader)
+        composerBar = findViewById(R.id.composerBar)
         tabBar = findViewById(R.id.tabBar)
         tabAll = findViewById(R.id.tabAll)
         tabUnread = findViewById(R.id.tabUnread)
@@ -172,6 +235,12 @@ class MainActivity : AppCompatActivity() {
 
         val prefs = getSharedPreferences("meeragram_prefs", MODE_PRIVATE)
         relayUrl = prefs.getString("relay_url", "http://10.0.2.2:3777") ?: "http://10.0.2.2:3777"
+        currentTheme = when (prefs.getString("theme_mode", "light")) {
+            "dark" -> themeDark
+            "amoled" -> themeAmoled
+            else -> themeLight
+        }
+        applyTheme()
 
         tabBar.background = pillDrawable("#E2E8F0", 44f)
         contactsRecycler.layoutManager = LinearLayoutManager(this)
@@ -195,17 +264,8 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.syncBtn).setOnClickListener { burstSync() }
         sendBtn.setOnClickListener { sendMessage() }
-        findViewById<View>(R.id.clearChatBtn).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Clear Chat?")
-                .setMessage("Delete all local messages in this chat?")
-                .setPositiveButton("Clear") { _, _ ->
-                    db.clearRoomMessages(currentRoomId)
-                    renderMessages()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
+        findViewById<View>(R.id.starBtn).setOnClickListener { showStarredMessagesDialog() }
+        findViewById<View>(R.id.clearChatBtn).setOnClickListener { showChatOptionsDialog() }
         findViewById<View>(R.id.micBtn).setOnClickListener {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -416,8 +476,51 @@ class MainActivity : AppCompatActivity() {
         return GradientDrawable().apply {
             cornerRadius = radius
             setColor(Color.parseColor(hex))
-            if (elevated) setStroke(1, Color.parseColor("#E2E8F0"))
+            if (elevated) setStroke(1, Color.parseColor(currentTheme.stroke))
         }
+    }
+
+    private fun applyTheme() {
+        val t = currentTheme
+        window.statusBarColor = Color.parseColor(t.bg)
+        window.navigationBarColor = Color.parseColor(t.chatBg)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = t.lightBars
+            isAppearanceLightNavigationBars = t.lightBars
+        }
+        contactsScreen.setBackgroundColor(Color.parseColor(t.bg))
+        chatScreen.setBackgroundColor(Color.parseColor(t.chatBg))
+        chatsTitle.setTextColor(Color.parseColor(t.text))
+        chatHeader.setBackgroundColor(Color.parseColor(t.surface))
+        composerBar.setBackgroundColor(Color.parseColor(t.surface))
+        replyBar.setBackgroundColor(Color.parseColor(t.bg))
+        replyPreview.setTextColor(Color.parseColor(t.subtext))
+
+        val addContactBtn = findViewById<TextView>(R.id.addContactBtn)
+        val settingsBtn = findViewById<TextView>(R.id.settingsBtn)
+        addContactBtn.background = pillDrawable(t.surface, 100f, elevated = true)
+        addContactBtn.setTextColor(Color.parseColor(t.text))
+        settingsBtn.background = pillDrawable(t.surface, 100f, elevated = true)
+        settingsBtn.setTextColor(Color.parseColor(t.text))
+
+        searchInput.background = pillDrawable(t.surface, 48f, elevated = true)
+        searchInput.setTextColor(Color.parseColor(t.text))
+        searchInput.setHintTextColor(Color.parseColor(t.subtext))
+
+        msgInput.background = pillDrawable(t.bg, 48f)
+        msgInput.setTextColor(Color.parseColor(t.text))
+        msgInput.setHintTextColor(Color.parseColor(t.subtext))
+
+        tabBar.background = pillDrawable(t.surfaceAlt, 44f)
+        homeStatusLabel.setTextColor(Color.parseColor(t.subtext))
+        contactsEmpty.setTextColor(Color.parseColor(t.subtext))
+        chatTitle.setTextColor(Color.parseColor(t.text))
+        chatEmpty.setTextColor(Color.parseColor(t.subtext))
+        scrollDownBtn.background = pillDrawable(t.surface, 100f, elevated = true)
+        scrollDownBtn.setTextColor(Color.parseColor(t.text))
+
+        renderContacts()
+        if (currentRoomId.isNotEmpty()) renderMessages()
     }
 
     private fun avatarColor(name: String): String {
@@ -450,6 +553,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openContact(c: ChatDb.Contact) {
+        db.purgeExpiredMessages()
         currentRoomId = c.roomId
         currentPeerHandle = c.peerHandle
         currentPeerPubKey = c.peerPubKey
@@ -471,12 +575,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderContacts(query: String = searchInput.text.toString()) {
-        tabAll.background = if (activeFilter == FilterTab.ALL) pillDrawable("#FFFFFF", 36f) else null
-        tabAll.setTextColor(Color.parseColor(if (activeFilter == FilterTab.ALL) "#0F172A" else "#64748B"))
-        tabUnread.background = if (activeFilter == FilterTab.UNREAD) pillDrawable("#FFFFFF", 36f) else null
-        tabUnread.setTextColor(Color.parseColor(if (activeFilter == FilterTab.UNREAD) "#0F172A" else "#64748B"))
-        tabEncrypted.background = if (activeFilter == FilterTab.ENCRYPTED) pillDrawable("#FFFFFF", 36f) else null
-        tabEncrypted.setTextColor(Color.parseColor(if (activeFilter == FilterTab.ENCRYPTED) "#0F172A" else "#64748B"))
+        val t = currentTheme
+        tabAll.background = if (activeFilter == FilterTab.ALL) pillDrawable(t.surface, 36f) else null
+        tabAll.setTextColor(Color.parseColor(if (activeFilter == FilterTab.ALL) t.text else t.subtext))
+        tabUnread.background = if (activeFilter == FilterTab.UNREAD) pillDrawable(t.surface, 36f) else null
+        tabUnread.setTextColor(Color.parseColor(if (activeFilter == FilterTab.UNREAD) t.text else t.subtext))
+        tabEncrypted.background = if (activeFilter == FilterTab.ENCRYPTED) pillDrawable(t.surface, 36f) else null
+        tabEncrypted.setTextColor(Color.parseColor(if (activeFilter == FilterTab.ENCRYPTED) t.text else t.subtext))
 
         val all = db.getContacts()
         val totalUnread = all.sumOf { it.unreadCount }
@@ -502,9 +607,25 @@ class MainActivity : AppCompatActivity() {
         val peerEt = EditText(this).apply { hint = "Friend's 6-char ID (yours: $myUserId)" }
         val nickEt = EditText(this).apply { hint = "Nickname (optional, stored locally)" }
         val statusTv = TextView(this).apply { textSize = 12f; text = "Loading online IDs..." }
+        val qrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val scanQrBtn = Button(this).apply {
+            text = "📷 Scan QR"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val myQrBtn = Button(this).apply {
+            text = "My QR Code"
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showMyQrDialog() }
+        }
+        qrRow.addView(scanQrBtn)
+        qrRow.addView(myQrBtn)
+
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 8)
+            addView(qrRow)
             addView(peerEt)
             addView(nickEt)
             addView(statusTv)
@@ -512,11 +633,11 @@ class MainActivity : AppCompatActivity() {
         ioExec.execute {
             val users = try { RelayClient.fetchUsers(relayUrl).filter { it != myUserId } } catch (_: Exception) { emptyList() }
             runOnUiThread {
-                statusTv.text = if (users.isEmpty()) "Enter friend's 6-char ID" else "Online: ${users.take(6).joinToString(", ")}"
+                statusTv.text = if (users.isEmpty()) "Enter friend's 6-char ID or scan QR offline" else "Online: ${users.take(6).joinToString(", ")}"
             }
         }
 
-        AlertDialog.Builder(this)
+        val dlg = AlertDialog.Builder(this)
             .setTitle("New Encrypted Chat")
             .setView(layout)
             .setPositiveButton("Start Chat") { _, _ ->
@@ -538,6 +659,149 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             .setNegativeButton("Cancel", null)
+            .create()
+        scanQrBtn.setOnClickListener {
+            dlg.dismiss()
+            launchQrScanner()
+        }
+        dlg.show()
+    }
+
+    private fun launchQrScanner() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            qrScannerLauncher.launch(Intent(this, QrScannerActivity::class.java))
+        } else {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun handleScannedQr(raw: String) {
+        val uri = try { Uri.parse(raw) } catch (_: Exception) { null } ?: return
+        val peer = uri.getQueryParameter("id")?.trim()?.lowercase() ?: ""
+        val pubKey = uri.getQueryParameter("pub")?.trim() ?: ""
+        if (peer.isEmpty() || pubKey.isEmpty() || peer == myUserId) {
+            homeStatusLabel.text = "Invalid meeragram QR code"
+            return
+        }
+        val roomId = dmRoomFor(myUserId, peer)
+        val existing = db.getContacts(includeBlocked = true).find { it.roomId == roomId }
+        val contact = ChatDb.Contact(roomId, existing?.name ?: peer, peer, pubKey, existing?.unreadCount ?: 0, existing?.muted ?: false, false, existing?.ttlSeconds ?: 0L)
+        db.saveContact(contact)
+        homeStatusLabel.text = "Paired @$peer offline via QR"
+        openContact(contact)
+    }
+
+    private fun showMyQrDialog() {
+        if (myUserId.isEmpty() || myPubKeyB64.isEmpty()) return
+        val payload = "meeragram://pair?id=${URLEncoder.encode(myUserId, "UTF-8")}&pub=${URLEncoder.encode(myPubKeyB64, "UTF-8")}"
+        val size = 512
+        val matrix = QRCodeWriter().encode(payload, BarcodeFormat.QR_CODE, size, size)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
+        for (x in 0 until size) {
+            for (y in 0 until size) {
+                bmp.setPixel(x, y, if (matrix.get(x, y)) Color.BLACK else Color.WHITE)
+            }
+        }
+        val img = ImageView(this).apply {
+            setImageBitmap(bmp)
+            setPadding(36, 36, 36, 16)
+        }
+        val tv = TextView(this).apply {
+            text = "My ID: @$myUserId\nScan with another meeragram phone — 100% offline"
+            gravity = Gravity.CENTER
+            setPadding(24, 0, 24, 24)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(img)
+            addView(tv)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("My Offline Pairing QR")
+            .setView(box)
+            .setPositiveButton("Done", null)
+            .show()
+    }
+
+    private fun showStarredMessagesDialog() {
+        if (currentRoomId.isEmpty()) return
+        val starred = db.getStarredMessages(currentRoomId)
+        if (starred.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Starred Messages")
+                .setMessage("No starred messages in this chat yet.\nLong-press any message to star it.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val items = starred.map { m ->
+            val who = if (m.sender == myUserId) "You" else "@${m.sender}"
+            "★ $who: ${m.text.replace("\n", " ").take(80)}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Starred Messages (${starred.size})")
+            .setItems(items) { _, idx ->
+                val target = starred[idx]
+                AlertDialog.Builder(this)
+                    .setTitle("Starred Message")
+                    .setMessage(target.text)
+                    .setPositiveButton("Copy") { _, _ ->
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("message", target.text))
+                    }
+                    .setNeutralButton("Unstar") { _, _ ->
+                        db.setMessageStarred(target.localKey, false)
+                        renderMessages()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showChatOptionsDialog() {
+        if (currentRoomId.isEmpty()) return
+        val contact = db.getContacts(includeBlocked = true).find { it.roomId == currentRoomId }
+        val ttlLabel = when (contact?.ttlSeconds ?: 0L) {
+            86_400L -> "24 Hours"
+            604_800L -> "7 Days"
+            else -> "Off"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Chat Options")
+            .setItems(arrayOf(
+                "Disappearing Messages: $ttlLabel",
+                "Clear Chat History"
+            )) { _, which ->
+                when (which) {
+                    0 -> {
+                        val labels = arrayOf("Off", "24 Hours", "7 Days")
+                        val values = longArrayOf(0L, 86_400L, 604_800L)
+                        AlertDialog.Builder(this)
+                            .setTitle("Local Disappearing Timer")
+                            .setItems(labels) { _, idx ->
+                                db.setContactTtl(currentRoomId, values[idx])
+                                db.purgeExpiredMessages()
+                                renderMessages()
+                            }
+                            .show()
+                    }
+                    1 -> {
+                        AlertDialog.Builder(this)
+                            .setTitle("Clear Chat?")
+                            .setMessage("Delete all local messages in this chat?")
+                            .setPositiveButton("Clear") { _, _ ->
+                                db.clearRoomMessages(currentRoomId)
+                                renderMessages()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                }
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -552,6 +816,30 @@ class MainActivity : AppCompatActivity() {
         layout.addView(idTv)
         layout.addView(relayEt)
         layout.addView(offlineCb)
+        val qrBtn = Button(this).apply {
+            text = "My Offline Pairing QR"
+            setOnClickListener { showMyQrDialog() }
+        }
+        layout.addView(qrBtn)
+        val themeBtn = Button(this).apply {
+            text = "Theme: ${currentTheme.label}"
+            setOnClickListener {
+                val themes = arrayOf(themeLight, themeDark, themeAmoled)
+                val labels = themes.map { it.label }.toTypedArray()
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Choose Theme")
+                    .setItems(labels) { _, idx ->
+                        currentTheme = themes[idx]
+                        getSharedPreferences("meeragram_prefs", MODE_PRIVATE).edit()
+                            .putString("theme_mode", currentTheme.id)
+                            .apply()
+                        text = "Theme: ${currentTheme.label}"
+                        applyTheme()
+                    }
+                    .show()
+            }
+        }
+        layout.addView(themeBtn)
         if (BiometricHelper.isAvailable(this) && unlockedPrivPkcs8.isNotEmpty()) {
             val bioBtn = Button(this).apply {
                 text = if (BiometricHelper.isEnrolled(this@MainActivity)) "👆 Re-bind Biometric Unlock" else "👆 Enable Biometric Unlock"
@@ -660,6 +948,7 @@ class MainActivity : AppCompatActivity() {
                     sender = "a", encrypted = true, isCompressed = isCompressed, ciphertext = cipher
                 )
                 db.enqueueOutbox(clientMsgId, roomId, frame)
+                OutboxSyncJobService.schedule(this@MainActivity)
                 db.saveMessage(
                     ChatDb.ChatMessage("$roomId-$myUserId-$clientMsgId", roomId, clientMsgId, 0, myUserId, text, System.currentTimeMillis())
                 )
@@ -800,12 +1089,16 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val c = items[position]
+            val t = currentTheme
             val selected = c.roomId == activeRoom
-            holder.rowRoot.background = if (selected) pillDrawable("#FFFFFF", 28f, elevated = true) else null
+            holder.rowRoot.background = if (selected) pillDrawable(t.surface, 28f, elevated = true) else null
             holder.rowRoot.elevation = if (selected) 6f else 0f
             holder.avatar.text = c.name.take(1).uppercase(Locale.getDefault())
             holder.avatar.background = pillDrawable(avatarColor(c.name), 100f)
             holder.name.text = if (c.muted) "${c.name} 🔕" else c.name
+            holder.name.setTextColor(Color.parseColor(t.text))
+            holder.sub.setTextColor(Color.parseColor(t.subtext))
+            holder.time.setTextColor(Color.parseColor(t.subtext))
 
             val last = db.getLastMessage(c.roomId)
             if (last != null) {
@@ -860,9 +1153,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private class MessageAdapter(
+    private inner class MessageAdapter(
         private val onDeleteMessage: (String) -> Unit,
-        private val onReplyMessage: (String) -> Unit
+        private val onReplyMessage: (String) -> Unit,
+        private val onToggleStar: (String, Boolean) -> Unit
     ) : RecyclerView.Adapter<MessageAdapter.VH>() {
         private var items: List<ChatDb.ChatMessage> = emptyList()
         private var pendingIds: Set<Long> = emptySet()
@@ -875,7 +1169,7 @@ class MainActivity : AppCompatActivity() {
             items = list; pendingIds = pending; myId = me; notifyDataSetChanged()
         }
 
-        class VH(val root: View) : RecyclerView.ViewHolder(root) {
+        inner class VH(val root: View) : RecyclerView.ViewHolder(root) {
             val dateHeader: TextView = root.findViewById(R.id.dateHeader)
             val bubble: LinearLayout = root.findViewById(R.id.msgBubble)
             val body: TextView = root.findViewById(R.id.msgBody)
@@ -889,6 +1183,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val m = items[position]
+            val t = currentTheme
             val curDay = dayKeyFmt.format(Date(m.ts))
             val prevDay = if (position > 0) dayKeyFmt.format(Date(items[position - 1].ts)) else ""
             if (curDay != prevDay) {
@@ -899,9 +1194,10 @@ class MainActivity : AppCompatActivity() {
                     yesterday -> "Yesterday"
                     else -> dateLabelFmt.format(Date(m.ts))
                 }
+                holder.dateHeader.setTextColor(Color.parseColor(t.subtext))
                 holder.dateHeader.background = GradientDrawable().apply {
                     cornerRadius = 24f
-                    setColor(Color.parseColor("#E2E8F0"))
+                    setColor(Color.parseColor(t.surfaceAlt))
                 }
                 holder.dateHeader.visibility = View.VISIBLE
             } else {
@@ -911,10 +1207,11 @@ class MainActivity : AppCompatActivity() {
             val mine = m.sender == myId
             val timeStr = timeFmt.format(Date(m.ts))
             holder.body.text = m.text
-            holder.body.setTextColor(Color.parseColor(if (mine) "#FFFFFF" else "#0F172A"))
+            holder.body.setTextColor(Color.parseColor(if (mine) "#FFFFFF" else t.text))
             val receipt = if (pendingIds.contains(m.clientMsgId)) "🕒" else "✓"
-            holder.meta.text = if (mine) "$timeStr  $receipt" else timeStr
-            holder.meta.setTextColor(Color.parseColor(if (mine) "#DBEAFE" else "#64748B"))
+            val starTag = if (m.starred) "★ " else ""
+            holder.meta.text = if (mine) "$starTag$timeStr  $receipt" else "$starTag$timeStr"
+            holder.meta.setTextColor(Color.parseColor(if (mine) "#DBEAFE" else t.subtext))
             (holder.bubble.layoutParams as LinearLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
             holder.bubble.background = GradientDrawable().apply {
                 cornerRadii = if (mine) {
@@ -922,19 +1219,21 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     floatArrayOf(42f, 42f, 42f, 42f, 42f, 42f, 12f, 12f)
                 }
-                setColor(Color.parseColor(if (mine) "#0A84FF" else "#FFFFFF"))
+                setColor(Color.parseColor(if (mine) t.bubbleMine else t.bubbleOther))
             }
             holder.bubble.setOnLongClickListener {
                 val ctx = holder.root.context
+                val starOpt = if (m.starred) "☆ Unstar Message" else "★ Star Message"
                 AlertDialog.Builder(ctx)
-                    .setItems(arrayOf("Reply", "Copy", "Delete")) { _, which ->
+                    .setItems(arrayOf("Reply", "Copy", starOpt, "Delete")) { _, which ->
                         when (which) {
                             0 -> onReplyMessage(m.text)
                             1 -> {
                                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                                 cm.setPrimaryClip(android.content.ClipData.newPlainText("message", m.text))
                             }
-                            2 -> onDeleteMessage(m.localKey)
+                            2 -> onToggleStar(m.localKey, !m.starred)
+                            3 -> onDeleteMessage(m.localKey)
                         }
                     }
                     .show()

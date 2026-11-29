@@ -22,6 +22,7 @@
             android:paddingBottom="10dp">
 
             <TextView
+                android:id="@+id/chatsTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -156,6 +157,7 @@
         android:visibility="gone">
 
         <LinearLayout
+            android:id="@+id/chatHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="#FFFFFF"
@@ -220,11 +222,20 @@
                 android:textSize="15sp" />
 
             <TextView
+                android:id="@+id/starBtn"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:gravity="center"
+                android:text="★"
+                android:textColor="#F59E0B"
+                android:textSize="17sp" />
+
+            <TextView
                 android:id="@+id/clearChatBtn"
                 android:layout_width="34dp"
                 android:layout_height="34dp"
                 android:gravity="center"
-                android:text="🗑"
+                android:text="⏱"
                 android:textSize="15sp" />
 
             <TextView
@@ -311,6 +322,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/composerBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="#FFFFFF"

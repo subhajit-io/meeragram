@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 5) {
+class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null, 6) {
 
     data class Contact(
         val roomId: String,
@@ -14,7 +14,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
         val peerPubKey: String,
         val unreadCount: Int = 0,
         val muted: Boolean = false,
-        val blocked: Boolean = false
+        val blocked: Boolean = false,
+        val ttlSeconds: Long = 0L
     )
 
     data class ChatMessage(
@@ -24,7 +25,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
         val seqId: Int,
         val sender: String,
         val text: String,
-        val ts: Long
+        val ts: Long,
+        val starred: Boolean = false
     )
 
     data class OutboxItem(val clientMsgId: Long, val roomId: String, val frame: ByteArray)
@@ -47,7 +49,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
                 peer_pub_key TEXT NOT NULL DEFAULT '',
                 unread_count INTEGER NOT NULL DEFAULT 0,
                 muted INTEGER NOT NULL DEFAULT 0,
-                blocked INTEGER NOT NULL DEFAULT 0
+                blocked INTEGER NOT NULL DEFAULT 0,
+                ttl_seconds INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -60,7 +63,8 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
                 seq_id INTEGER NOT NULL,
                 sender TEXT NOT NULL,
                 text TEXT NOT NULL,
-                ts INTEGER NOT NULL
+                ts INTEGER NOT NULL,
+                starred INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -96,12 +100,16 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion in 3..4 && newVersion == 5) {
+        if (oldVersion in 3..5 && newVersion == 6) {
             if (oldVersion == 3) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS drafts (room_id TEXT PRIMARY KEY, text TEXT NOT NULL DEFAULT '')")
             }
-            db.execSQL("ALTER TABLE contacts ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
-            db.execSQL("ALTER TABLE contacts ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
+            if (oldVersion <= 4) {
+                db.execSQL("ALTER TABLE contacts ADD COLUMN muted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE contacts ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0")
+            }
+            db.execSQL("ALTER TABLE contacts ADD COLUMN ttl_seconds INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
             return
         }
         db.execSQL("DROP TABLE IF EXISTS contacts")
@@ -145,8 +153,14 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
             put("unread_count", contact.unreadCount)
             put("muted", if (contact.muted) 1 else 0)
             put("blocked", if (contact.blocked) 1 else 0)
+            put("ttl_seconds", contact.ttlSeconds)
         }
         writableDatabase.insertWithOnConflict("contacts", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun setContactTtl(roomId: String, ttlSeconds: Long) {
+        val cv = ContentValues().apply { put("ttl_seconds", ttlSeconds) }
+        writableDatabase.update("contacts", cv, "room_id = ?", arrayOf(roomId))
     }
 
     fun renameContact(roomId: String, newName: String) {
@@ -184,14 +198,14 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
         val list = ArrayList<Contact>()
         val where = if (includeBlocked) "" else "WHERE blocked = 0 "
         readableDatabase.rawQuery(
-            "SELECT room_id, name, peer_handle, peer_pub_key, unread_count, muted, blocked FROM contacts ${where}ORDER BY unread_count DESC, name ASC",
+            "SELECT room_id, name, peer_handle, peer_pub_key, unread_count, muted, blocked, ttl_seconds FROM contacts ${where}ORDER BY unread_count DESC, name ASC",
             null
         ).use { c ->
             while (c.moveToNext()) {
                 list.add(
                     Contact(
                         c.getString(0), c.getString(1), c.getString(2),
-                        c.getString(3), c.getInt(4), c.getInt(5) == 1, c.getInt(6) == 1
+                        c.getString(3), c.getInt(4), c.getInt(5) == 1, c.getInt(6) == 1, c.getLong(7)
                     )
                 )
             }
@@ -200,6 +214,15 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
     }
 
     fun saveMessage(msg: ChatMessage) {
+        var keepStarred = msg.starred
+        if (!keepStarred) {
+            readableDatabase.rawQuery(
+                "SELECT starred FROM messages WHERE local_key = ?",
+                arrayOf(msg.localKey)
+            ).use { c ->
+                if (c.moveToFirst() && c.getInt(0) == 1) keepStarred = true
+            }
+        }
         val cv = ContentValues().apply {
             put("local_key", msg.localKey)
             put("room_id", msg.roomId)
@@ -208,6 +231,7 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
             put("sender", msg.sender)
             put("text", msg.text)
             put("ts", msg.ts)
+            put("starred", if (keepStarred) 1 else 0)
         }
         writableDatabase.insertWithOnConflict("messages", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         writableDatabase.execSQL(
@@ -218,19 +242,60 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
     fun getMessages(roomId: String): List<ChatMessage> {
         val list = ArrayList<ChatMessage>()
         readableDatabase.rawQuery(
-            "SELECT local_key, room_id, client_msg_id, seq_id, sender, text, ts FROM messages WHERE room_id = ? ORDER BY ts ASC",
+            "SELECT local_key, room_id, client_msg_id, seq_id, sender, text, ts, starred FROM messages WHERE room_id = ? ORDER BY ts ASC",
             arrayOf(roomId)
         ).use { c ->
             while (c.moveToNext()) {
                 list.add(
                     ChatMessage(
                         c.getString(0), c.getString(1), c.getLong(2), c.getInt(3),
-                        c.getString(4), c.getString(5), c.getLong(6)
+                        c.getString(4), c.getString(5), c.getLong(6), c.getInt(7) == 1
                     )
                 )
             }
         }
         return list
+    }
+
+    fun setMessageStarred(localKey: String, starred: Boolean) {
+        val cv = ContentValues().apply { put("starred", if (starred) 1 else 0) }
+        writableDatabase.update("messages", cv, "local_key = ?", arrayOf(localKey))
+    }
+
+    fun getStarredMessages(roomId: String): List<ChatMessage> {
+        val list = ArrayList<ChatMessage>()
+        readableDatabase.rawQuery(
+            "SELECT local_key, room_id, client_msg_id, seq_id, sender, text, ts, starred FROM messages WHERE room_id = ? AND starred = 1 ORDER BY ts DESC",
+            arrayOf(roomId)
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(
+                    ChatMessage(
+                        c.getString(0), c.getString(1), c.getLong(2), c.getInt(3),
+                        c.getString(4), c.getString(5), c.getLong(6), true
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun purgeExpiredMessages() {
+        val now = System.currentTimeMillis()
+        readableDatabase.rawQuery(
+            "SELECT room_id, ttl_seconds FROM contacts WHERE ttl_seconds > 0",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val roomId = c.getString(0)
+                val cutoff = now - c.getLong(1) * 1000L
+                writableDatabase.delete(
+                    "messages",
+                    "room_id = ? AND ts < ?",
+                    arrayOf(roomId, cutoff.toString())
+                )
+            }
+        }
     }
 
     fun getMaxSeq(roomId: String): Int {
@@ -269,6 +334,14 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
             while (c.moveToNext()) {
                 list.add(OutboxItem(c.getLong(0), c.getString(1), c.getBlob(2)))
             }
+        }
+        return list
+    }
+
+    fun getAllOutboxRoomIds(): List<String> {
+        val list = ArrayList<String>()
+        readableDatabase.rawQuery("SELECT DISTINCT room_id FROM outbox", null).use { c ->
+            while (c.moveToNext()) list.add(c.getString(0))
         }
         return list
     }

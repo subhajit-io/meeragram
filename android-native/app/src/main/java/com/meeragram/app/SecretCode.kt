@@ -8,8 +8,9 @@ import javax.crypto.SecretKey
  */
 object SecretCode {
     private const val PREFIX = "MG1:"
-    // 85 single-septet GSM-7 printable ASCII characters (no spaces, quotes, or backslashes)
-    private const val ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+,-./:;<=>?@_"
+    // 85 single-septet GSM-7 printable ASCII characters
+    private const val ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&'()*+,-./:;<=>?@_\""
+    init { require(ALPHABET.length == 85) }
     private val REV = IntArray(128) { -1 }.apply {
         for (i in ALPHABET.indices) this[ALPHABET[i].code] = i
     }

@@ -4,7 +4,7 @@
     android:layout_height="match_parent"
     android:background="#EEF2F7">
 
-    <!-- CONTACTS / CHATS SCREEN (Left-half clean light style) -->
+    <!-- CONTACTS / CHATS SCREEN -->
     <LinearLayout
         android:id="@+id/contactsScreen"
         android:layout_width="match_parent"
@@ -16,51 +16,67 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="14dp"
+            android:paddingLeft="16dp"
             android:paddingTop="14dp"
             android:paddingRight="14dp"
-            android:paddingBottom="8dp">
+            android:paddingBottom="10dp">
 
             <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="meeragram"
+                android:text="Chats"
+                android:textColor="#0F172A"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/addContactBtn"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_marginEnd="8dp"
+                android:gravity="center"
+                android:text="+"
                 android:textColor="#0F172A"
                 android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <Button
-                android:id="@+id/addContactBtn"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginEnd="6dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="+"
-                android:textColor="#0F172A"
-                android:textSize="18sp" />
-
-            <Button
+            <TextView
                 android:id="@+id/settingsBtn"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:backgroundTint="#FFFFFF"
-                android:text="⚙"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:gravity="center"
+                android:text="⋮"
                 android:textColor="#0F172A"
-                android:textSize="16sp" />
+                android:textSize="20sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Segmented Pill Tabs: All | Unread | Mentions -->
+        <EditText
+            android:id="@+id/searchInput"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginLeft="14dp"
+            android:layout_marginRight="14dp"
+            android:layout_marginBottom="10dp"
+            android:paddingLeft="14dp"
+            android:paddingRight="14dp"
+            android:hint="Search chats &amp; messages"
+            android:singleLine="true"
+            android:textColor="#0F172A"
+            android:textColorHint="#64748B"
+            android:textSize="14sp" />
+
         <LinearLayout
             android:id="@+id/tabBar"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginLeft="12dp"
-            android:layout_marginRight="12dp"
+            android:layout_height="40dp"
+            android:layout_marginLeft="14dp"
+            android:layout_marginRight="14dp"
             android:layout_marginBottom="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="4dp">
+            android:padding="3dp">
 
             <TextView
                 android:id="@+id/tabAll"
@@ -70,7 +86,7 @@
                 android:gravity="center"
                 android:text="All"
                 android:textColor="#0F172A"
-                android:textSize="14sp"
+                android:textSize="13sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -81,7 +97,7 @@
                 android:gravity="center"
                 android:text="Unread"
                 android:textColor="#64748B"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tabEncrypted"
@@ -91,33 +107,33 @@
                 android:gravity="center"
                 android:text="Encrypted"
                 android:textColor="#64748B"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
         </LinearLayout>
 
-        <EditText
-            android:id="@+id/searchInput"
-            android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:layout_marginLeft="12dp"
-            android:layout_marginRight="12dp"
-            android:layout_marginBottom="6dp"
-            android:background="#FFFFFF"
-            android:hint="🔍 Search messages &amp; contacts offline..."
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp"
-            android:singleLine="true"
-            android:textColor="#0F172A"
-            android:textColorHint="#64748B"
-            android:textSize="13sp" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/contactsRecycler"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:clipToPadding="false"
-            android:paddingTop="4dp"
-            android:paddingBottom="12dp" />
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/contactsRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingTop="2dp"
+                android:paddingBottom="12dp" />
+
+            <TextView
+                android:id="@+id/contactsEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:padding="32dp"
+                android:text="No chats yet\nTap + to start an encrypted conversation"
+                android:textColor="#64748B"
+                android:textSize="14sp"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/homeStatusLabel"
@@ -125,7 +141,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:padding="8dp"
-            android:text="Offline-ready • Tap a chat to open"
+            android:text="My ID: ..."
             android:textColor="#64748B"
             android:textSize="12sp" />
     </LinearLayout>
@@ -146,17 +162,19 @@
             android:elevation="2dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="10dp">
+            android:paddingLeft="6dp"
+            android:paddingTop="10dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="10dp">
 
-            <Button
+            <TextView
                 android:id="@+id/backBtn"
                 android:layout_width="38dp"
                 android:layout_height="38dp"
-                android:layout_marginEnd="6dp"
-                android:background="@android:color/transparent"
-                android:text="←"
-                android:textColor="#0F172A"
-                android:textSize="20sp" />
+                android:gravity="center"
+                android:text="‹"
+                android:textColor="#0A84FF"
+                android:textSize="28sp" />
 
             <TextView
                 android:id="@+id/chatAvatar"
@@ -179,7 +197,7 @@
                     android:id="@+id/chatTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="General Chat"
+                    android:text="Chat"
                     android:textColor="#0F172A"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -188,46 +206,62 @@
                     android:id="@+id/netLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Ready"
-                    android:textColor="#64748B"
+                    android:text="Online"
+                    android:textColor="#22C55E"
                     android:textSize="11sp" />
             </LinearLayout>
 
-            <Button
+            <TextView
                 android:id="@+id/e2eeBtn"
-                android:layout_width="wrap_content"
+                android:layout_width="34dp"
                 android:layout_height="34dp"
-                android:layout_marginEnd="2dp"
-                android:background="@android:color/transparent"
-                android:text="🔓"
-                android:textSize="16sp" />
+                android:gravity="center"
+                android:text="🔒"
+                android:textSize="15sp" />
 
-            <Button
+            <TextView
                 android:id="@+id/clearChatBtn"
-                android:layout_width="wrap_content"
+                android:layout_width="34dp"
                 android:layout_height="34dp"
-                android:layout_marginEnd="2dp"
-                android:background="@android:color/transparent"
+                android:gravity="center"
                 android:text="🗑"
-                android:textSize="16sp" />
+                android:textSize="15sp" />
 
-            <Button
+            <TextView
                 android:id="@+id/syncBtn"
-                android:layout_width="wrap_content"
+                android:layout_width="34dp"
                 android:layout_height="34dp"
-                android:background="@android:color/transparent"
+                android:gravity="center"
                 android:text="↻"
                 android:textColor="#0A84FF"
-                android:textSize="18sp" />
+                android:textSize="19sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/chatRecycler"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp" />
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/chatRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingTop="10dp"
+                android:paddingBottom="10dp" />
+
+            <TextView
+                android:id="@+id/chatEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:padding="32dp"
+                android:text="Messages are end-to-end encrypted.\nSay hello!"
+                android:textColor="#94A3B8"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -236,40 +270,42 @@
             android:elevation="4dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:padding="8dp">
+            android:paddingLeft="8dp"
+            android:paddingTop="8dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="8dp">
 
-            <Button
+            <TextView
                 android:id="@+id/micBtn"
-                android:layout_width="40dp"
-                android:layout_height="42dp"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
                 android:layout_marginEnd="6dp"
-                android:background="@android:color/transparent"
+                android:gravity="center"
                 android:text="🎤"
                 android:textSize="18sp" />
 
             <EditText
                 android:id="@+id/msgInput"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
-                android:background="#EEF2F7"
-                android:hint="Message (works offline)..."
-                android:maxLength="3000"
-                android:paddingLeft="14dp"
-                android:paddingRight="14dp"
+                android:hint="Message"
+                android:maxLength="2800"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
                 android:textColor="#0F172A"
                 android:textColorHint="#64748B"
                 android:textSize="15sp" />
 
-            <Button
+            <TextView
                 android:id="@+id/sendBtn"
-                android:layout_width="wrap_content"
+                android:layout_width="42dp"
                 android:layout_height="42dp"
-                android:backgroundTint="#0A84FF"
-                android:text="Send"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF" />
+                android:gravity="center"
+                android:text="➤"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp" />
         </LinearLayout>
     </LinearLayout>
 

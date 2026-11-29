@@ -208,6 +208,21 @@ class ChatDb(context: Context) : SQLiteOpenHelper(context, "meeragram.db", null,
         }
     }
 
+    fun getLastMessage(roomId: String): ChatMessage? {
+        readableDatabase.rawQuery(
+            "SELECT local_key, room_id, client_msg_id, seq_id, sender, text, ts FROM messages WHERE room_id = ? ORDER BY ts DESC LIMIT 1",
+            arrayOf(roomId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                return ChatMessage(
+                    c.getString(0), c.getString(1), c.getLong(2), c.getInt(3),
+                    c.getString(4), c.getString(5), c.getLong(6)
+                )
+            }
+        }
+        return null
+    }
+
     fun enqueueOutbox(clientMsgId: Long, roomId: String, frame: ByteArray) {
         val cv = ContentValues().apply {
             put("client_msg_id", clientMsgId)

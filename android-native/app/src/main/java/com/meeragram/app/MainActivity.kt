@@ -56,13 +56,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var homeStatusLabel: TextView
     private lateinit var searchInput: EditText
     private lateinit var contactsRecycler: RecyclerView
+    private lateinit var contactsEmpty: TextView
 
     private lateinit var chatAvatar: TextView
     private lateinit var chatTitle: TextView
     private lateinit var netLabel: TextView
-    private lateinit var e2eeBtn: Button
+    private lateinit var e2eeBtn: TextView
     private lateinit var msgInput: EditText
     private lateinit var chatRecycler: RecyclerView
+    private lateinit var chatEmpty: TextView
 
     private var unlockedPrivPkcs8 = ""
 
@@ -120,6 +122,7 @@ class MainActivity : AppCompatActivity() {
         homeStatusLabel = findViewById(R.id.homeStatusLabel)
         searchInput = findViewById(R.id.searchInput)
         contactsRecycler = findViewById(R.id.contactsRecycler)
+        contactsEmpty = findViewById(R.id.contactsEmpty)
 
         chatAvatar = findViewById(R.id.chatAvatar)
         chatTitle = findViewById(R.id.chatTitle)
@@ -127,6 +130,16 @@ class MainActivity : AppCompatActivity() {
         e2eeBtn = findViewById(R.id.e2eeBtn)
         msgInput = findViewById(R.id.msgInput)
         chatRecycler = findViewById(R.id.chatRecycler)
+        chatEmpty = findViewById(R.id.chatEmpty)
+
+        val addContactBtn = findViewById<TextView>(R.id.addContactBtn)
+        val settingsBtn = findViewById<TextView>(R.id.settingsBtn)
+        val sendBtn = findViewById<TextView>(R.id.sendBtn)
+        addContactBtn.background = pillDrawable("#FFFFFF", 100f, elevated = true)
+        settingsBtn.background = pillDrawable("#FFFFFF", 100f, elevated = true)
+        searchInput.background = pillDrawable("#FFFFFF", 48f, elevated = true)
+        msgInput.background = pillDrawable("#EEF2F7", 48f)
+        sendBtn.background = pillDrawable("#0A84FF", 100f)
 
         val prefs = getSharedPreferences("meeragram_prefs", MODE_PRIVATE)
         relayUrl = prefs.getString("relay_url", "http://10.0.2.2:3777") ?: "http://10.0.2.2:3777"
@@ -141,9 +154,9 @@ class MainActivity : AppCompatActivity() {
         tabUnread.setOnClickListener { activeFilter = FilterTab.UNREAD; renderContacts() }
         tabEncrypted.setOnClickListener { activeFilter = FilterTab.ENCRYPTED; renderContacts() }
 
-        findViewById<Button>(R.id.addContactBtn).setOnClickListener { showAddContactDialog() }
-        findViewById<Button>(R.id.settingsBtn).setOnClickListener { showSettingsDialog() }
-        findViewById<Button>(R.id.backBtn).setOnClickListener { showContactsScreen() }
+        addContactBtn.setOnClickListener { showAddContactDialog() }
+        settingsBtn.setOnClickListener { showSettingsDialog() }
+        findViewById<View>(R.id.backBtn).setOnClickListener { showContactsScreen() }
         e2eeBtn.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("Automatic E2EE Active")
@@ -151,9 +164,9 @@ class MainActivity : AppCompatActivity() {
                 .setPositiveButton("OK", null)
                 .show()
         }
-        findViewById<Button>(R.id.syncBtn).setOnClickListener { burstSync() }
-        findViewById<Button>(R.id.sendBtn).setOnClickListener { sendMessage() }
-        findViewById<Button>(R.id.clearChatBtn).setOnClickListener {
+        findViewById<View>(R.id.syncBtn).setOnClickListener { burstSync() }
+        sendBtn.setOnClickListener { sendMessage() }
+        findViewById<View>(R.id.clearChatBtn).setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("Clear Chat?")
                 .setMessage("Delete all local messages in this chat?")
@@ -164,7 +177,7 @@ class MainActivity : AppCompatActivity() {
                 .setNegativeButton("Cancel", null)
                 .show()
         }
-        findViewById<Button>(R.id.micBtn).setOnClickListener {
+        findViewById<View>(R.id.micBtn).setOnClickListener {
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
@@ -436,6 +449,7 @@ class MainActivity : AppCompatActivity() {
             tabOk && searchOk
         }
         contactsAdapter.submit(filtered, currentRoomId)
+        contactsEmpty.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
         homeStatusLabel.text = if (q.isNotEmpty()) {
             "Offline search: ${filtered.size} chat(s) matched"
         } else {
@@ -549,6 +563,7 @@ class MainActivity : AppCompatActivity() {
         val msgs = db.getMessages(currentRoomId)
         val pending = db.getOutboxIds()
         msgAdapter.submit(msgs, pending, myUserId)
+        chatEmpty.visibility = if (msgs.isEmpty()) View.VISIBLE else View.GONE
         if (msgs.isNotEmpty()) chatRecycler.scrollToPosition(msgs.size - 1)
     }
 
@@ -704,9 +719,11 @@ class MainActivity : AppCompatActivity() {
             val rowRoot: LinearLayout = root.findViewById(R.id.contactRowRoot)
             val avatar: TextView = root.findViewById(R.id.contactAvatar)
             val name: TextView = root.findViewById(R.id.contactName)
+            val time: TextView = root.findViewById(R.id.contactTime)
             val sub: TextView = root.findViewById(R.id.contactSub)
             val badge: TextView = root.findViewById(R.id.unreadBadge)
         }
+        private val timeFmt = SimpleDateFormat("h:mm a", Locale.getDefault())
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
             VH(LayoutInflater.from(parent.context).inflate(R.layout.item_contact, parent, false))
@@ -721,7 +738,15 @@ class MainActivity : AppCompatActivity() {
             holder.avatar.text = c.name.take(1).uppercase(Locale.getDefault())
             holder.avatar.background = pillDrawable(avatarColor(c.name), 100f)
             holder.name.text = "@${c.name}"
-            holder.sub.text = "🔒 Auto-E2EE"
+
+            val last = db.getLastMessage(c.roomId)
+            if (last != null) {
+                holder.sub.text = if (last.sender == myUserId) "You: ${last.text}" else last.text
+                holder.time.text = timeFmt.format(Date(last.ts))
+            } else {
+                holder.sub.text = "Tap to chat"
+                holder.time.text = ""
+            }
             if (c.unreadCount > 0) {
                 holder.badge.visibility = View.VISIBLE
                 holder.badge.text = if (c.unreadCount > 99) "99+" else c.unreadCount.toString()
@@ -764,12 +789,16 @@ class MainActivity : AppCompatActivity() {
             holder.body.text = m.text
             holder.body.setTextColor(Color.parseColor(if (mine) "#FFFFFF" else "#0F172A"))
             val receipt = if (pendingIds.contains(m.clientMsgId)) "🕒" else "✓"
-            holder.meta.text = if (mine) "$timeStr · @${m.sender} $receipt" else "@${m.sender} · $timeStr"
-            (holder.meta.layoutParams as LinearLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
+            holder.meta.text = if (mine) "$timeStr  $receipt" else timeStr
+            holder.meta.setTextColor(Color.parseColor(if (mine) "#DBEAFE" else "#64748B"))
             (holder.bubble.layoutParams as LinearLayout.LayoutParams).gravity = if (mine) Gravity.END else Gravity.START
             holder.bubble.background = GradientDrawable().apply {
-                cornerRadius = 40f
-                setColor(Color.parseColor(if (mine) "#0A84FF" else "#E5E9F0"))
+                cornerRadii = if (mine) {
+                    floatArrayOf(42f, 42f, 42f, 42f, 12f, 12f, 42f, 42f)
+                } else {
+                    floatArrayOf(42f, 42f, 42f, 42f, 42f, 42f, 12f, 12f)
+                }
+                setColor(Color.parseColor(if (mine) "#0A84FF" else "#FFFFFF"))
             }
             holder.bubble.setOnLongClickListener {
                 AlertDialog.Builder(holder.root.context)

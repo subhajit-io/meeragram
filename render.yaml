@@ -3,8 +3,10 @@ services:
     name: meeragram-relay
     runtime: node
     plan: free
-    buildCommand: ""
+    buildCommand: "echo 'Zero-dependency relay'"
     startCommand: node server/relay.mjs
+    healthCheckPath: /health
     envVars:
-      - key: PORT
-        value: 3777
+      - key: NODE_ENV
+        value: production
+      # PORT is auto-set by Render — do NOT hardcode it here

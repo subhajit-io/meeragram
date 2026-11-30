@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Ultra-low-bandwidth offline-first E2EE chat app",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "start": "node server/relay.mjs",
     "test": "node --test tests/microPacket.test.mjs",
